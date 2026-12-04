@@ -4,6 +4,7 @@ Implementa `GitPort` con `CliGit`, que ejecuta el binario `git` (decisión y med
 
 | Operación | Comando |
 |---|---|
+| Crear un repo (Nuevo proyecto) | `init` + `commit --allow-empty --no-verify -m "Initial commit"` en una carpeta nueva o vacía; si el commit falla (p. ej. sin `user.name`/`user.email`) se borra lo creado |
 | Info del repo | `rev-parse --show-toplevel` + `symbolic-ref --short HEAD` |
 | Branches, upstream, ahead/behind, checkout | `for-each-ref --format=%(refname)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(worktreepath)` |
 | Worktrees | `worktree list --porcelain -z` |
@@ -27,7 +28,7 @@ Detalles del adaptador:
 - **Crear feature con worktree nuevo:** `git worktree add <ruta> -b <branch> <base>`. Antes se hace `git worktree prune`; si `feat/<nombre>` ya existe y no está en ningún worktree (p. ej. se borró el suyo a mano), se reutiliza con `git worktree add <ruta> <branch>` en vez de fallar con `ALREADY_EXISTS`.
   - Ruta por defecto: `<padre-del-repo>/<nombre-repo>.worktrees/<feature>` (fuera del repo para que no aparezca en el árbol ni en `git status`). Configurable.
 - **Adjuntar worktree existente:** se elige uno de `git worktree list` que no pertenezca a otra feature.
-- **Eliminar feature:** opcionalmente elimina sus worktrees (`git worktree remove`); si hay cambios sin commit, la UI exige confirmación y se usa `--force` solo con ella. La branch nunca se borra automáticamente. Los worktrees cuyo directorio ya no existe se olvidan (`prune`) sin error.
+- **Eliminar feature:** detiene sus agentes activos (sus consolas se cierran con ella) y espera a que terminen; opcionalmente elimina también sus worktrees (`git worktree remove`). Si hay cambios sin commit, la UI exige confirmación antes de detener nada y se usa `--force` solo con ella. La branch nunca se borra automáticamente. Los worktrees cuyo directorio ya no existe se olvidan (`prune`) sin error.
 - **Worktrees externos:** si alguien crea o borra worktrees fuera de Gryphus, el watcher sobre `.git/worktrees` publica `GitChanged` y el panel se reconcilia (los worktrees desaparecidos se marcan como "faltante" en vez de romper la feature).
 
 ## Información git visible

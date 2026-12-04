@@ -67,7 +67,7 @@ Garantía: **una operación que devuelve error no modifica el proyecto** (verifi
 1. Una feature tiene al menos un worktree.
 2. Un agente solo trabaja en un worktree de su feature.
 3. Un worktree pertenece a lo sumo a una feature.
-4. Una feature con agentes activos no se puede eliminar.
+4. Una feature con agentes activos no se puede eliminar (la app los detiene antes: `ProjectSession::delete_feature`).
 5. El worktree principal nunca se olvida ni se elimina desde Gryphus (sí puede respaldar una feature).
 6. El nombre de feature es único, sin distinguir mayúsculas.
 7. No se puede desasociar de su feature un worktree que usa un agente.

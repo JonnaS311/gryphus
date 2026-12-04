@@ -43,6 +43,14 @@ pub fn AgentTerminal() -> impl IntoView {
                     }
                 },
                 move || store.paste_non_text_into_agent(),
+                // Enlaces web de la terminal: al navegador del sistema, sin preguntar.
+                move |url: String| {
+                    spawn_local(async move {
+                        if let Err(e) = ipc::open_url(url).await {
+                            store.report(e);
+                        }
+                    });
+                },
             )
             .await;
             match created {

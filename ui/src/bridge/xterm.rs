@@ -12,6 +12,7 @@ extern "C" {
         on_data: &JsValue,
         on_resize: &JsValue,
         on_paste_non_text: &JsValue,
+        on_open_link: &JsValue,
     ) -> JsTerminal;
 
     #[wasm_bindgen(method)]
@@ -44,18 +45,27 @@ pub struct Terminal {
     _on_data: Closure<dyn FnMut(String)>,
     _on_resize: Closure<dyn FnMut(u16, u16)>,
     _on_paste: Closure<dyn FnMut()>,
+    _on_open_link: Closure<dyn FnMut(String)>,
 }
 
 impl Terminal {
-    /// Carga el pegamento JS si hace falta y crea la terminal.
+    /// Carga el pegamento JS si hace falta y crea la terminal. `on_open_link` recibe
+    /// los enlaces web en los que se hace clic (ui/js/src/links.js).
     pub async fn create(
         el: &impl AsRef<JsValue>,
         on_data: impl FnMut(String) + 'static,
         on_resize: impl FnMut(u16, u16) + 'static,
         on_paste_non_text: impl FnMut() + 'static,
+        on_open_link: impl FnMut(String) + 'static,
     ) -> Result<Self, String> {
         super::glue::ensure_loaded().await?;
-        Ok(Self::new(el, on_data, on_resize, on_paste_non_text))
+        Ok(Self::new(
+            el,
+            on_data,
+            on_resize,
+            on_paste_non_text,
+            on_open_link,
+        ))
     }
 
     fn new(
@@ -63,21 +73,25 @@ impl Terminal {
         on_data: impl FnMut(String) + 'static,
         on_resize: impl FnMut(u16, u16) + 'static,
         on_paste_non_text: impl FnMut() + 'static,
+        on_open_link: impl FnMut(String) + 'static,
     ) -> Self {
         let on_data = Closure::<dyn FnMut(String)>::new(on_data);
         let on_resize = Closure::<dyn FnMut(u16, u16)>::new(on_resize);
         let on_paste = Closure::<dyn FnMut()>::new(on_paste_non_text);
+        let on_open_link = Closure::<dyn FnMut(String)>::new(on_open_link);
         let js = create_terminal(
             el.as_ref(),
             on_data.as_ref(),
             on_resize.as_ref(),
             on_paste.as_ref(),
+            on_open_link.as_ref(),
         );
         Self {
             js,
             _on_data: on_data,
             _on_resize: on_resize,
             _on_paste: on_paste,
+            _on_open_link: on_open_link,
         }
     }
 

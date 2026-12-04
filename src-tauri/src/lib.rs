@@ -1,6 +1,7 @@
 //! Composition root de Gryphus: el único lugar que conoce los adaptadores
 //! concretos y los inyecta en los casos de uso. Ver docs/architecture/ipc.md.
 
+mod browser;
 pub mod commands;
 pub mod dto;
 pub mod events;
@@ -85,6 +86,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::pick_folder,
             commands::open_project,
+            commands::create_project,
             commands::get_project,
             commands::close_project,
             commands::restore_last_project,
@@ -100,12 +102,14 @@ pub fn run() {
             commands::attach_agent,
             commands::detach_agent,
             commands::list_dir,
+            commands::list_files,
             commands::read_file,
             commands::write_file,
             commands::rename_path,
             commands::move_path,
             commands::copy_path,
             commands::reveal_path,
+            commands::open_url,
             commands::delete_path,
             commands::import_paths,
             commands::clipboard_files,

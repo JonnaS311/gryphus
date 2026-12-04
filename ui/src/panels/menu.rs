@@ -97,11 +97,25 @@ fn items(store: Store, target: MenuTarget) -> Vec<MenuItem> {
         MenuTarget::Agent(id) => vec![MenuItem::new("Renombrar", move || {
             store.renaming.set(Some(RenameTarget::Agent(id)))
         })],
-        // Las muestras de color las pinta `ColorSwatches`; aquí solo volver al automático.
-        MenuTarget::Feature(id) => vec![MenuItem::new("Color automático", move || {
-            store.set_feature_color(id, None)
-        })
-        .enabled(store.feature_colors.with_untracked(|c| c.contains_key(&id)))],
+        // Las muestras de color las pinta `ColorSwatches`; aquí volver al automático
+        // y cambiarla de posición (también se puede arrastrar su cabecera).
+        MenuTarget::Feature(id) => {
+            let order = store.feature_ids_in_order();
+            let at = order.iter().position(|f| *f == id);
+            vec![
+                MenuItem::new("Color automático", move || {
+                    store.set_feature_color(id, None)
+                })
+                .enabled(store.feature_colors.with_untracked(|c| c.contains_key(&id))),
+                MenuItem::new("Mover arriba", move || store.shift_feature(id, -1))
+                    .id("move-up")
+                    .enabled(at.is_some_and(|i| i > 0))
+                    .after_separator(),
+                MenuItem::new("Mover abajo", move || store.shift_feature(id, 1))
+                    .id("move-down")
+                    .enabled(at.is_some_and(|i| i + 1 < order.len())),
+            ]
+        }
         MenuTarget::Entry {
             worktree,
             path,

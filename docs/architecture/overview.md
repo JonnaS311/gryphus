@@ -88,15 +88,17 @@ Dentro de Rust, los adaptadores **no** llaman a la UI. Publican `DomainEvent`s e
 | Grupo | Operaciones |
 |---|---|
 | Ciclo de vida | `open(path, ports)` (carga o crea el proyecto, `reset_after_restart`, sincroniza worktrees, empieza a vigilar, relanza los agentes que seguían activos retomando su conversación), `close()` (marca los agentes activos para reabrirlos, mata sus procesos y guarda) |
-| Features | `create_feature(name, New{base} \| Existing(wt))`, `delete_feature(f, remove_worktrees, force)`, `attach_worktree`, `detach_worktree` |
+| Features | `create_feature(name, New{base} \| Existing(wt))`, `delete_feature(f, remove_worktrees, force)` (cierra sus consolas: detiene sus agentes activos y espera a que terminen, como mucho `AGENT_STOP_TIMEOUT`), `attach_worktree`, `detach_worktree` |
 | Agentes | `spawn_agent`, `stop_agent`, `restart_agent`, `remove_agent`, `agent_input`, `agent_resize`, `attach_agent` |
-| Archivos | `list_dir`, `read_file`, `write_file` (rutas relativas al worktree, validadas como `RelPath`) |
+| Archivos | `list_dir`, `list_files` (todos los niveles, para el buscador de archivos), `read_file`, `write_file` (rutas relativas al worktree, validadas como `RelPath`) |
 | Git | `git_status`, `git_diff`, `git_overview`, `refresh_worktrees` |
+
+Fuera de la sesión, `create_project(git, parent, name)` valida el nombre de la carpeta (`project_dir_name`) y crea el repositorio con `GitPort::init_repo` (commit inicial vacío, para poder crear worktrees desde el principio).
 
 Reglas de implementación:
 - **Nunca** se mantiene el lock del proyecto durante una llamada a un puerto.
 - Toda mutación pasa por `mutate()`: aplica la regla de dominio, guarda y solo entonces publica el evento.
-- **Deshacer en fallos parciales:** si `create_feature` crea el worktree en git pero no puede registrar la feature, borra el worktree y lo olvida en el registro. `delete_feature` valida contra una copia del proyecto antes de tocar git.
+- **Deshacer en fallos parciales:** si `create_feature` crea el worktree en git pero no puede registrar la feature, borra el worktree y lo olvida en el registro. `delete_feature` comprueba que la feature existe y, sin `force`, que ningún worktree a borrar tenga cambios antes de detener sus agentes o tocar git: si se cancela, las consolas siguen abiertas. Si un agente no termina a tiempo (o no se puede detener), no borra nada.
 - **Carrera de salida instantánea:** si un agente termina antes de marcarse `Running`, se respeta el estado de salida.
 - **Vigilancia:** hay un watcher por worktree presente. Los cambios generan `FilesChanged` + `GitChanged`. Un cambio en el `.git` del principal (commit, worktree creado fuera de Gryphus…) vuelve a sincronizar los worktrees y publica `GitChanged` para todos.
 - **Sin `GitRefresher` propio** (desviación del diseño inicial): el status se calcula cuando la UI lo pide tras un `GitChanged`. Como el watcher ya agrupa los eventos (150 ms), no hacía falta otra capa.

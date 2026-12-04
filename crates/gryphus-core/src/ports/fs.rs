@@ -60,4 +60,35 @@ pub trait FsPort: Send + Sync {
         to: &RelPath,
     ) -> PortResult<()>;
     fn watch(&self, root: &Path, sink: Arc<dyn FsChangeSink>) -> PortResult<Subscription>;
+
+    /// Archivos del worktree en todos los niveles (para el buscador de archivos),
+    /// ordenados por ruta. Omite `.git`, lo ignorado por `.gitignore` y los
+    /// directorios. Como mucho `limit`: si hay más, devuelve `limit` cualesquiera.
+    ///
+    /// Por omisión recorre el árbol con [`Self::list_dir`]; un adaptador puede
+    /// hacerlo de una sola pasada.
+    fn list_files(&self, root: &Path, limit: usize) -> PortResult<Vec<RelPath>> {
+        let mut files = Vec::new();
+        let mut pending = vec![RelPath::root()];
+        'walk: while let Some(dir) = pending.pop() {
+            for entry in self.list_dir(root, &dir)? {
+                if entry.ignored {
+                    continue;
+                }
+                let Ok(path) = dir.join(&entry.name) else {
+                    continue;
+                };
+                if entry.kind == EntryKind::Dir {
+                    pending.push(path);
+                } else {
+                    if files.len() == limit {
+                        break 'walk;
+                    }
+                    files.push(path);
+                }
+            }
+        }
+        files.sort();
+        Ok(files)
+    }
 }

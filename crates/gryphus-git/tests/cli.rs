@@ -163,3 +163,74 @@ fn missing_git_binary_is_unavailable() {
     let git = CliGit::with_program("gryphus-no-existe-git");
     assert_kind(git.status(repo.root()), PortErrorKind::Unavailable);
 }
+
+#[test]
+fn init_repo_creates_a_repo_ready_for_worktrees() {
+    let (repo, git) = setup();
+    let dir = repo.base().join("nuevo proyecto");
+    git.init_repo(&dir).unwrap();
+
+    let info = git.repo_info(&dir).unwrap();
+    assert_eq!(info.head.unwrap().as_str(), "main");
+    // El commit inicial permite crear worktrees en branches nuevas desde el principio.
+    let wt = git
+        .add_worktree(
+            &dir,
+            &gryphus_core::ports::NewWorktree {
+                path: repo.base().join("wt-nuevo"),
+                branch: BranchName::parse("feat/x").unwrap(),
+                create_branch: true,
+                base: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(wt.branch.unwrap().as_str(), "feat/x");
+    assert!(git.status(&dir).unwrap().is_empty());
+}
+
+#[test]
+fn init_repo_accepts_an_empty_folder_and_refuses_one_with_content() {
+    let (repo, git) = setup();
+    let empty = repo.base().join("vacia");
+    std::fs::create_dir(&empty).unwrap();
+    git.init_repo(&empty).unwrap();
+    assert!(empty.join(".git").exists());
+
+    // Ya es un repo (no está vacía); una carpeta con archivos tampoco se toca.
+    assert_kind(git.init_repo(&empty), PortErrorKind::AlreadyExists);
+    assert_kind(git.init_repo(repo.root()), PortErrorKind::AlreadyExists);
+    let file = repo.base().join("archivo.txt");
+    std::fs::write(&file, "x").unwrap();
+    assert_kind(git.init_repo(&file), PortErrorKind::AlreadyExists);
+
+    // El padre debe existir.
+    assert_kind(
+        git.init_repo(&repo.base().join("no/existe")),
+        PortErrorKind::NotFound,
+    );
+}
+
+#[test]
+fn init_repo_leaves_nothing_behind_when_the_commit_fails() {
+    let (repo, git) = setup();
+    // Sin identidad (y sin adivinarla) git no puede hacer el commit inicial.
+    let config = repo.base().join("sin-identidad");
+    std::fs::write(&config, "[user]\n\tuseConfigOnly = true\n").unwrap();
+    let git = git
+        .env("GIT_CONFIG_GLOBAL", config.clone())
+        .env("GIT_AUTHOR_NAME", "")
+        .env("GIT_AUTHOR_EMAIL", "")
+        .env("GIT_COMMITTER_NAME", "")
+        .env("GIT_COMMITTER_EMAIL", "")
+        .env("EMAIL", "");
+
+    let created = repo.base().join("creada");
+    assert!(git.init_repo(&created).is_err());
+    assert!(!created.exists());
+
+    let existing = repo.base().join("existente");
+    std::fs::create_dir(&existing).unwrap();
+    assert!(git.init_repo(&existing).is_err());
+    assert!(existing.exists());
+    assert!(!existing.join(".git").exists());
+}

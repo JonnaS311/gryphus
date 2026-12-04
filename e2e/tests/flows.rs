@@ -123,18 +123,20 @@ async fn feature_agent_editor_and_diff() {
     app.wait_text(".agent .agent-status", "activo").await;
     app.wait_terminal("fake-agent ready").await;
 
-    // 8. Borrar con un agente activo → error visible; tras detenerlo, se borra.
-    app.click(&format!("{feature} .feature-header button"))
-        .await;
-    app.wait_text(".toast", "AGENTS_STILL_RUNNING").await;
-    app.click(".toast").await;
-    app.click(r#".agent button[title="Detener"]"#).await;
-    app.wait_text(".agent .agent-status", "detenido").await;
+    // 8. Borrar con el agente activo: su consola se cierra sola y la feature se borra
+    //    (antes había que detener cada agente a mano).
     app.click(&format!("{feature} .feature-header button"))
         .await;
     app.wait_gone(feature).await;
+    app.wait_gone(".agent").await;
     assert!(!wt.exists(), "el worktree se eliminó del disco");
     let confirms = app.script("return window.__confirms;", vec![]).await;
+    assert!(
+        confirms
+            .to_string()
+            .contains("Se cerrará su consola abierta"),
+        "se avisó de la consola que se cierra: {confirms}"
+    );
     assert!(
         confirms.to_string().contains("cambios sin commit"),
         "se pidió confirmar el borrado forzado: {confirms}"

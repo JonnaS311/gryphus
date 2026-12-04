@@ -1,26 +1,150 @@
-//! Panel izquierdo: features → worktrees y agentes.
+//! Panel izquierdo: features → worktrees y agentes. Las features se reordenan
+//! arrastrando su cabecera (o con "Mover arriba/abajo" del menú contextual); el
+//! orden es preferencia de la UI y se guarda por proyecto (`Store::move_feature`).
 
 use gryphus_ipc::{AgentDto, FeatureDto, WorktreeChoiceDto};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
+use crate::bridge::dom;
 use crate::ipc;
 use crate::logic;
 use crate::panels::InlineRename;
 use crate::store::{MenuTarget, RenameTarget, Store};
 
+/// Píxeles que hay que mover el puntero para que un clic en una cabecera pase a arrastre.
+const DRAG_THRESHOLD: i32 = 6;
+
+/// Arrastre de una feature para cambiarla de posición. Va con eventos del puntero,
+/// como el del explorador (con el soltar de archivos de Tauri, WebView2 no entrega
+/// los `drop` de HTML5).
+#[derive(Clone, Copy)]
+struct FeatureDrag {
+    /// Feature pulsada y dónde, mientras no se suelte el botón.
+    press: StoredValue<Option<(u64, i32, i32)>>,
+    /// Feature que se arrastra (ya pasó el umbral).
+    dragging: RwSignal<Option<u64>>,
+    /// Dónde caería: antes de esa feature, o al final (`Some(None)`).
+    target: RwSignal<Option<Option<u64>>>,
+    /// Posición del puntero (para la etiqueta que lo sigue).
+    pos: RwSignal<(i32, i32)>,
+    /// El último `pointerup` terminó un arrastre: el `click` que le sigue no cuenta.
+    swallow_click: StoredValue<bool>,
+}
+
+impl FeatureDrag {
+    /// `true` si el clic viene de soltar un arrastre (y lo consume).
+    fn take_click(&self) -> bool {
+        let swallow = self.swallow_click.get_value();
+        self.swallow_click.set_value(false);
+        swallow
+    }
+}
+
 #[component]
 pub fn AgentsPanel() -> impl IntoView {
     let store = expect_context::<Store>();
     let (creating, set_creating) = signal(false);
-    let features = move || {
-        store
-            .project
-            .with(|p| p.as_ref().map(|p| p.features.clone()).unwrap_or_default())
+    let features = move || store.features_in_order();
+    let drag = FeatureDrag {
+        press: StoredValue::new(None),
+        dragging: RwSignal::new(None),
+        target: RwSignal::new(None),
+        pos: RwSignal::new((0, 0)),
+        swallow_click: StoredValue::new(false),
+    };
+    provide_context(drag);
+
+    let reset = move || {
+        drag.press.set_value(None);
+        if drag.dragging.get_untracked().is_some() {
+            drag.dragging.set(None);
+        }
+        if drag.target.get_untracked().is_some() {
+            drag.target.set(None);
+        }
+    };
+    let on_move = window_event_listener(leptos::ev::pointermove, move |ev| {
+        let Some((id, x, y)) = drag.press.try_get_value().flatten() else {
+            return;
+        };
+        // Se soltó el botón fuera de la ventana: no llegó `pointerup`.
+        if ev.buttons() & 1 == 0 {
+            reset();
+            return;
+        }
+        let (cx, cy) = (ev.client_x(), ev.client_y());
+        if drag.dragging.get_untracked().is_none() {
+            if (cx - x).abs() <= DRAG_THRESHOLD && (cy - y).abs() <= DRAG_THRESHOLD {
+                return;
+            }
+            store.menu.set(None);
+            drag.dragging.set(Some(id));
+        }
+        drag.pos.set((cx, cy));
+        // Soltar donde ya está no cambia nada: sin indicador.
+        let target = dom::feature_drop_at(f64::from(cx), f64::from(cy)).filter(|before| {
+            let order = store.feature_ids_in_order();
+            logic::move_feature_before(&order, id, *before) != order
+        });
+        if drag.target.get_untracked() != target {
+            drag.target.set(target);
+        }
+    });
+    let on_up = window_event_listener(leptos::ev::pointerup, move |_| {
+        if drag.press.try_get_value().flatten().is_none() {
+            return;
+        }
+        if let Some(id) = drag.dragging.get_untracked() {
+            drag.swallow_click.set_value(true);
+            if let Some(before) = drag.target.get_untracked() {
+                store.move_feature(id, before);
+            }
+        }
+        reset();
+    });
+    let on_cancel = window_event_listener(leptos::ev::pointercancel, move |_| {
+        if drag.press.try_get_value().flatten().is_some() {
+            reset();
+        }
+    });
+    let on_key = window_event_listener(leptos::ev::keydown, move |ev| {
+        if ev.key() == "Escape" && drag.press.try_get_value().flatten().is_some() {
+            reset();
+        }
+    });
+    on_cleanup(move || {
+        on_move.remove();
+        on_up.remove();
+        on_cancel.remove();
+        on_key.remove();
+    });
+    let ghost = move || {
+        drag.dragging.get().map(|id| {
+            let name = store
+                .project
+                .with(|p| {
+                    p.as_ref()
+                        .and_then(|p| logic::feature(p, id))
+                        .map(|f| f.name.clone())
+                })
+                .unwrap_or_default();
+            let (x, y) = drag.pos.get();
+            view! {
+                <div
+                    class="drag-ghost"
+                    style:left=format!("{}px", x + 14)
+                    style:top=format!("{}px", y + 10)
+                >
+                    <span>{name}</span>
+                    <span class="muted">"mover aquí"</span>
+                </div>
+            }
+        })
     };
 
     view! {
-        <aside class="pane pane-left">
+        <aside class="pane pane-left" class:feature-dragging=move || drag.dragging.with(Option::is_some)>
             <header class="pane-header">
                 <h2 class="pane-title">"Features"</h2>
                 <button
@@ -46,6 +170,11 @@ pub fn AgentsPanel() -> impl IntoView {
                 key=|f| (f.id, f.worktrees.clone())
                 children=|feature| view! { <FeatureItem feature/> }
             />
+            <div
+                class="feature-drop-end"
+                class:active=move || drag.target.get() == Some(None)
+            ></div>
+            {ghost}
         </aside>
     }
 }
@@ -166,9 +295,13 @@ fn delete_feature(store: Store, id: u64) {
     spawn_local(async move {
         // Una sola pregunta con tres salidas: antes, "Cancelar" en la segunda
         // pregunta (worktrees) no abortaba, sino que borraba conservando worktrees.
+        // Sus consolas abiertas se cierran con ella (lo hace el backend).
+        let active = store
+            .project
+            .with_untracked(|p| p.as_ref().map_or(0, |p| logic::active_agents_of(p, id)));
         let remove = match store
             .choose(
-                "¿Eliminar esta feature? Las branches se conservan en git.",
+                logic::delete_feature_question(active),
                 [
                     "Eliminar con sus worktrees",
                     "Eliminar y conservar worktrees",
@@ -198,10 +331,11 @@ fn delete_feature(store: Store, id: u64) {
 #[component]
 fn FeatureItem(feature: FeatureDto) -> impl IntoView {
     let store = expect_context::<Store>();
+    let drag = expect_context::<FeatureDrag>();
     let id = feature.id;
-    // El elegido en el menú contextual o, si no hay, según su posición en la lista
-    // (cada feature con un color distinto al de sus vecinas). Reactivo porque
-    // `<For>` conserva el componente al cambiar el orden.
+    // El elegido en el menú contextual o, si no hay, según su orden de creación (las
+    // creadas seguidas tienen colores distintos). No sigue el orden mostrado: así no
+    // cambia al arrastrarla. Reactivo porque `<For>` conserva el componente.
     let hue = move || {
         if let Some(h) = store.feature_colors.with(|c| c.get(&id).copied()) {
             return h;
@@ -252,15 +386,27 @@ fn FeatureItem(feature: FeatureDto) -> impl IntoView {
             class:selected=move || store.selected_feature.get() == Some(id)
             class:attention=move || pending().is_some()
             class:collapsed=collapsed
+            class:dragging=move || drag.dragging.get() == Some(id)
+            class:drop-before=move || drag.target.get() == Some(Some(id))
             style=move || format!("--feature-hue: {}", hue())
             data-feature=feature.name.clone()
+            data-feature-id=id.to_string()
         >
             <header
                 class="feature-header"
-                title="Clic para expandir o contraer · clic derecho para cambiar el color"
+                title="Clic para expandir o contraer · arrastra para moverla · clic derecho: color y posición"
                 aria-expanded=move || (!collapsed()).to_string()
                 on:contextmenu=move |ev| store.open_menu(&ev, MenuTarget::Feature(id))
+                on:pointerdown=move |ev| {
+                    drag.swallow_click.set_value(false);
+                    if ev.button() == 0 {
+                        drag.press.set_value(Some((id, ev.client_x(), ev.client_y())));
+                    }
+                }
                 on:click=move |_| {
+                    if drag.take_click() {
+                        return;
+                    }
                     store.selected_feature.set(Some(id));
                     store.toggle_collapsed(id);
                 }
@@ -275,12 +421,14 @@ fn FeatureItem(feature: FeatureDto) -> impl IntoView {
                         class="attention-dot"
                         title="El agente terminó y espera instrucciones: clic para revisarlo"
                         aria-label="Revisar agente que terminó"
+                        on:pointerdown=|ev| ev.stop_propagation()
                         on:click=review
                     ></button>
                 </Show>
                 <button
                     class="icon danger"
                     title="Eliminar feature"
+                    on:pointerdown=|ev| ev.stop_propagation()
                     on:click=move |ev| {
                         ev.stop_propagation();
                         delete_feature(store, id);
