@@ -36,6 +36,7 @@ Gryphus es un entorno de desarrollo de agentes (opencode, Claude Code, Codex) co
 | [architecture/agents.md](architecture/agents.md) | Runtime de agentes: PTY, supervisor y configuración de proveedores |
 | [architecture/git.md](architecture/git.md) | Integración git: branches, worktrees, status y diff |
 | [architecture/ui.md](architecture/ui.md) | Frontend: layout, estado y componentes |
+| [architecture/platform.md](architecture/platform.md) | Ajustes de rendimiento por sistema operativo (macOS, Windows, Linux) |
 | [testing.md](testing.md) | Estrategia de pruebas (TDD, unitarias, integración, e2e) |
 | [decisions.md](decisions.md) | Decisiones de arquitectura (ADRs) y sus alternativas |
 | [roadmap.md](roadmap.md) | Orden de implementación por hitos |

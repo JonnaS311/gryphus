@@ -19,6 +19,9 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         ("gryphus-agents", ADAPTER),
         ("gryphus-fs", ADAPTER),
         ("gryphus-store", ADAPTER),
+        // Estrategias por SO: implementa el puerto ThreadTuning; solo la usa la
+        // composition root, que inyecta lo que decide en los adaptadores.
+        ("gryphus-platform", &["gryphus-core"]),
         ("gryphus-testkit", &["gryphus-core"]),
         ("gryphus-ui", &["gryphus-ipc"]),
         (
@@ -31,6 +34,7 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
                 "gryphus-agents",
                 "gryphus-fs",
                 "gryphus-store",
+                "gryphus-platform",
             ],
         ),
         // Comparte el lenguaje de comandos con FakeAgentRuntime (agent_script).

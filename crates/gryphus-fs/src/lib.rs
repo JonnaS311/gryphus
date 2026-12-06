@@ -5,7 +5,8 @@
 //! - `list_dir` lee un solo nivel y marca lo ignorado por `.gitignore` (crate `ignore`).
 //! - `write_file` es atómica: archivo temporal en el mismo directorio + `rename`.
 //! - `watch` usa `notify` y entrega lotes con debounce; todo lo que ocurre dentro
-//!   de `.git/` se resume en la ruta `.git`.
+//!   de `.git/` se resume en la ruta `.git`. Lo que depende del SO (recorrer los
+//!   directorios nuevos, la prioridad del hilo) lo inyecta la composition root.
 //!
 //! Ver docs/architecture/overview.md y el contrato en gryphus-testkit.
 #![forbid(unsafe_code)]
@@ -21,8 +22,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gryphus_core::ports::{
-    DirEntry, EntryKind, FileContent, FsChangeSink, FsPort, PortError, PortErrorKind, PortResult,
-    Subscription,
+    DefaultThreads, DirEntry, EntryKind, FileContent, FsChangeSink, FsPort, PortError,
+    PortErrorKind, PortResult, Subscription, ThreadTuning,
 };
 use gryphus_core::RelPath;
 
@@ -39,6 +40,8 @@ static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub struct LocalFs {
     size_limit: u64,
     debounce: Duration,
+    rescan_new_dirs: bool,
+    threads: Arc<dyn ThreadTuning>,
 }
 
 impl Default for LocalFs {
@@ -52,7 +55,29 @@ impl LocalFs {
         Self {
             size_limit: DEFAULT_SIZE_LIMIT,
             debounce: DEFAULT_DEBOUNCE,
+            rescan_new_dirs: true,
+            threads: Arc::new(DefaultThreads),
         }
+    }
+
+    /// Si el watcher recorre cada directorio recién creado para reportar lo que ya
+    /// tenga dentro. Hace falta con inotify (Linux), que empieza a vigilar un
+    /// directorio después de crearse; con FSEvents (macOS) el SO ya reporta todo el
+    /// subárbol y el recorrido solo cuesta lecturas de disco. Por defecto `true`,
+    /// lo correcto en cualquier SO.
+    pub fn with_new_dir_rescan(mut self, rescan: bool) -> Self {
+        self.rescan_new_dirs = rescan;
+        self
+    }
+
+    pub fn rescans_new_dirs(&self) -> bool {
+        self.rescan_new_dirs
+    }
+
+    /// Ajuste del hilo de cada watcher según el SO (ver [`ThreadTuning`]).
+    pub fn with_thread_tuning(mut self, threads: Arc<dyn ThreadTuning>) -> Self {
+        self.threads = threads;
+        self
     }
 
     pub fn with_limit(size_limit: u64) -> Self {
@@ -279,7 +304,12 @@ impl FsPort for LocalFs {
     }
 
     fn watch(&self, root: &Path, sink: Arc<dyn FsChangeSink>) -> PortResult<Subscription> {
-        watch::start(root, self.debounce, sink)
+        let settings = watch::Settings {
+            debounce: self.debounce,
+            rescan_new_dirs: self.rescan_new_dirs,
+            threads: self.threads.clone(),
+        };
+        watch::start(root, settings, sink)
     }
 
     /// Una sola pasada con `ignore` (las mismas reglas que `list_dir`), sin entrar

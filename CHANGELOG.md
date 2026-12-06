@@ -40,6 +40,15 @@ Cambios notables de cada versión de Gryphus. Los instaladores están en
 - La lista de archivos del diff es ahora un árbol de carpetas como el de GitHub:
   carpetas contraíbles, las cadenas de una sola subcarpeta en una fila
   (`config/email_templates/es`) y el diff en el mismo orden.
+- **macOS más ágil** (cada SO tiene ahora su propia estrategia de rendimiento,
+  ver [docs/architecture/platform.md](docs/architecture/platform.md)):
+  - git se ejecuta sin el lanzador de Xcode (`/usr/bin/git` → `xcrun`), que
+    duplicaba el coste de cada llamada: `git status` pasa de ~21 ms a ~11 ms. Un
+    git de Homebrew en el `PATH` se sigue usando tal cual.
+  - El watcher deja de recorrer cada carpeta nueva (FSEvents ya informa de su
+    contenido): menos lecturas de disco durante un `npm install` o un `cargo build`.
+  - La terminal de los agentes se atiende con prioridad interactiva aunque la CPU
+    esté saturada, y el trabajo de fondo puede ir a los núcleos de eficiencia.
 - **Copiar la ruta desde el diff:** junto a los contadores +/− de cada archivo, un
   botón copia su ruta relativa (p. ej. `src/services/api_client.py`).
 

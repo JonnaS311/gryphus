@@ -23,6 +23,7 @@ gryphus/
 │  ├─ gryphus-agents/         # adaptador AgentRuntimePort (portable-pty + supervisor)
 │  ├─ gryphus-fs/             # adaptador FsPort (árbol perezoso, lectura/escritura, notify)
 │  ├─ gryphus-store/          # adaptador StorePort (estado del proyecto + config global)
+│  ├─ gryphus-platform/       # estrategias por SO (macOS, Windows, Linux) que inyecta src-tauri
 │  ├─ gryphus-ipc/            # DTOs compartidos backend ⇄ UI (solo serde; compila a WASM)
 │  └─ gryphus-testkit/        # fakes de todos los puertos + fixtures (repos git temporales)
 ├─ tools/
@@ -43,6 +44,7 @@ gryphus/
 | Aplicación | `gryphus-app` | Casos de uso (`create_feature`, `spawn_agent`, …), orquestar puertos, publicar eventos | Hablar con Tauri o con el SO directamente |
 | Dominio | `gryphus-core` | Entidades, invariantes, errores, **definición de puertos** | Cualquier IO |
 | Infraestructura | `gryphus-git`, `gryphus-agents`, `gryphus-fs`, `gryphus-store` | Implementar un puerto cada uno | Conocer a otros adaptadores |
+| Plataforma | `gryphus-platform` | Decidir los ajustes de rendimiento de cada SO ([platform.md](platform.md)) | Que los adaptadores sepan en qué SO corren |
 
 ## Regla de dependencias
 
@@ -57,6 +59,7 @@ ui ──IPC──▶ src-tauri ──▶ gryphus-app ──▶ gryphus-core ◀
 - `ui` depende solo de `gryphus-ipc` (y de Leptos); nunca del dominio ni de los adaptadores.
 - `gryphus-app` depende **solo** de `gryphus-core` (usa los traits, nunca los adaptadores concretos).
 - Cada adaptador depende **solo** de `gryphus-core`. Los adaptadores no se conocen entre sí.
+- `gryphus-platform` depende **solo** de `gryphus-core` (implementa el puerto `ThreadTuning`) y solo lo usa `src-tauri`, que inyecta en los adaptadores lo que decide para el SO ([platform.md](platform.md)).
 - `src-tauri` es la *composition root*: el único lugar que conoce todas las implementaciones concretas y las inyecta.
 - Esta regla se verifica en CI (ver [testing.md](../testing.md#guardias-de-arquitectura)).
 
@@ -112,6 +115,7 @@ Pruebas: 25 casos con fakes de todos los puertos (`crates/gryphus-app/tests/sess
 - **Sesión:** `ProjectSession` guarda el `Project` tras un `Mutex` que nunca se mantiene durante una llamada a un puerto.
 - **Agentes:** tres hilos por agente (lector, flusher y waiter; ver [agents.md](agents.md#piezas-internas-ptyruntime)), sin runtime async.
 - **Watchers:** un hilo por worktree vigilado agrupa los eventos de `notify` (150 ms).
+- **Prioridad de los hilos:** cada hilo propio declara su papel (`ThreadRole::Interactive` el lector y el flusher de la PTY; `Background` el waiter y el watcher). En macOS se traduce a la clase QoS; en Windows y Linux no cambia nada ([platform.md](platform.md#hilos-con-clase-qos)).
 
 ## Presupuestos de rendimiento
 

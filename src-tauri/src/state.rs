@@ -11,6 +11,7 @@ use gryphus_core::ports::Subscription;
 use gryphus_core::EventSink;
 use gryphus_fs::LocalFs;
 use gryphus_git::CliGit;
+use gryphus_platform::{Host, Platform};
 use gryphus_store::JsonStore;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -26,6 +27,16 @@ fn scrollback_limit() -> Option<usize> {
         .parse()
         .ok()
         .filter(|&n| n > 0)
+}
+
+/// Adaptadores de git y disco ajustados al SO. El resto del backend no sabe en
+/// qué SO corre: lo decide `gryphus-platform` y se inyecta solo aquí.
+fn tuned_adapters(platform: &dyn Platform, host: &Host) -> (CliGit, LocalFs) {
+    let git = CliGit::with_program(platform.git_program(host));
+    let fs = LocalFs::new()
+        .with_new_dir_rescan(platform.rescan_new_dirs())
+        .with_thread_tuning(platform.thread_tuning());
+    (git, fs)
 }
 
 /// Qué proyecto muestra cada ventana. Un proyecto vive en una sola ventana.
@@ -65,6 +76,8 @@ pub struct AppState {
     pub git: Arc<CliGit>,
     pub fs: Arc<LocalFs>,
     pub store: Arc<JsonStore>,
+    /// Estrategia de rendimiento del SO (ver `gryphus-platform`).
+    platform: Arc<dyn Platform>,
     /// Portapapeles del sistema, creado al primer uso. Se conserva vivo porque en X11
     /// el contenido copiado se pierde al soltar el último `Clipboard`.
     clipboard: Mutex<Option<arboard::Clipboard>>,
@@ -115,15 +128,19 @@ impl LastProject {
 }
 
 impl AppState {
+    /// Se crea tras `shell_env::import_login_path`: la elección de git mira el `PATH`.
     pub fn new(data_dir: &Path, config_file: PathBuf) -> Self {
+        let platform = gryphus_platform::current();
+        let (git, fs) = tuned_adapters(platform.as_ref(), &Host::from_process());
         Self {
             last_project: LastProject::new(data_dir),
             registry: Mutex::new(Registry::default()),
             attachments: Mutex::new(HashMap::new()),
             close_guards: Mutex::new(HashSet::new()),
-            git: Arc::new(CliGit::new()),
-            fs: Arc::new(LocalFs::new()),
+            git: Arc::new(git),
+            fs: Arc::new(fs),
             store: Arc::new(JsonStore::new(data_dir, config_file)),
+            platform,
             clipboard: Mutex::new(None),
         }
     }
@@ -147,7 +164,9 @@ impl AppState {
         Ports {
             git: self.git.clone(),
             agents: Arc::new(
-                scrollback_limit().map_or_else(PtyRuntime::new, PtyRuntime::with_scrollback),
+                scrollback_limit()
+                    .map_or_else(PtyRuntime::new, PtyRuntime::with_scrollback)
+                    .with_thread_tuning(self.platform.thread_tuning()),
             ),
             fs: self.fs.clone(),
             store: self.store.clone(),
@@ -222,6 +241,35 @@ mod tests {
             events: Arc::new(RecordingEventSink::default()),
         };
         ProjectSession::open(Path::new(root), ports).unwrap()
+    }
+
+    #[test]
+    fn adapters_follow_the_platform_strategy() {
+        use gryphus_platform::{for_os, Os};
+        let host = Host::default();
+        let (git, fs) = tuned_adapters(for_os(Os::MacOs).as_ref(), &host);
+        assert_eq!(git.program(), "git", "sin PATH no hay shim que evitar");
+        assert!(!fs.rescans_new_dirs(), "FSEvents ya es recursivo");
+        for os in [Os::Linux, Os::Windows] {
+            let (git, fs) = tuned_adapters(for_os(os).as_ref(), &host);
+            assert_eq!(git.program(), "git", "{os:?}");
+            assert!(fs.rescans_new_dirs(), "{os:?}");
+        }
+    }
+
+    #[test]
+    fn app_state_uses_the_current_platform() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::new(dir.path(), dir.path().join("config.toml"));
+        let platform = gryphus_platform::current();
+        assert_eq!(state.platform.os(), platform.os());
+        assert_eq!(state.fs.rescans_new_dirs(), platform.rescan_new_dirs());
+        assert_eq!(
+            state.git.program(),
+            platform.git_program(&Host::from_process())
+        );
+        // Cada sesión recibe un runtime de agentes con el ajuste de hilos del SO.
+        let _ports = state.ports(Arc::new(RecordingEventSink::default()));
     }
 
     #[test]
