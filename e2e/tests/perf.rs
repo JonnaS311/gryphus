@@ -195,7 +195,15 @@ async fn performance_budgets() {
     std::fs::write(out, serde_json::to_string_pretty(&report).unwrap()).unwrap();
 
     let ms = |v: &Value| v.as_f64().unwrap_or(f64::MAX);
-    assert!(ms(&startup_ms) < 800.0, "arranque {startup_ms}");
+    // En el runner de Linux (xvfb, render por software, sin GPU) el arranque ronda
+    // 2,5 s: allí el límite solo detecta regresiones grandes (fueron 32 s cuando
+    // GTK esperaba al portal de escritorio). El presupuesto real se mide en Windows.
+    let startup_budget = if cfg!(target_os = "linux") {
+        4000.0
+    } else {
+        800.0
+    };
+    assert!(ms(&startup_ms) < startup_budget, "arranque {startup_ms}");
     assert!(ms(&echo["median"]) < 50.0, "eco {echo}");
     assert!(ms(&list_dir["median"]) < 60.0, "list_dir {list_dir}");
 }

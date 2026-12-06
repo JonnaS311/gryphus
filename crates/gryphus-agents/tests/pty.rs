@@ -97,6 +97,34 @@ fn scrollback_is_bounded() {
     runtime.kill_all();
 }
 
+/// En Unix, un resize al mismo tamaño (la terminal que se reconecta) hace que el
+/// agente reciba `SIGWINCH` y redibuje su pantalla, como ConPTY en Windows.
+#[cfg(unix)]
+#[test]
+fn same_size_resize_makes_the_agent_redraw() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = PtyRuntime::new();
+    let (agent, sink) = start(&runtime, dir.path());
+    runtime.write(agent, b"antes\r").unwrap();
+    assert!(wait_until(T, || sink.output().contains("echo: antes")));
+    let before = sink.output().len();
+    runtime.resize(agent, TermSize::default()).unwrap();
+    assert!(
+        wait_until(T, || {
+            let out = sink.output();
+            out.get(before..)
+                .and_then(|tail| {
+                    tail.find("\x1b[2J")
+                        .map(|i| tail[i..].contains("echo: antes"))
+                })
+                .unwrap_or(false)
+        }),
+        "sin redibujo tras el resize: {:?}",
+        sink.output().get(before..)
+    );
+    runtime.kill_all();
+}
+
 /// Los CLIs instalados con npm en Windows son `.cmd`; deben poder lanzarse.
 #[cfg(windows)]
 #[test]
