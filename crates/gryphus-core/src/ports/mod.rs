@@ -8,6 +8,7 @@ pub mod agents;
 pub mod fs;
 pub mod git;
 pub mod store;
+pub mod threads;
 
 pub use agents::{
     AgentChunk, AgentExit, AgentRuntimePort, ChunkSink, ExitCallback, SessionQuery, SpawnSpec,
@@ -19,6 +20,7 @@ pub use git::{
     RepoInfo, WorktreeInfo,
 };
 pub use store::StorePort;
+pub use threads::{DefaultThreads, ThreadRole, ThreadTuning};
 
 use std::fmt;
 

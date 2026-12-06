@@ -1852,6 +1852,7 @@ dependencies = [
  "gryphus-fs",
  "gryphus-git",
  "gryphus-ipc",
+ "gryphus-platform",
  "gryphus-store",
  "gryphus-testkit",
  "tauri",
@@ -1898,6 +1899,14 @@ version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "gryphus-platform"
+version = "0.3.0"
+dependencies = [
+ "gryphus-core",
+ "tempfile",
 ]
 
 [[package]]

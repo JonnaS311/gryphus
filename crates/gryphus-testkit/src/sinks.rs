@@ -3,7 +3,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-use gryphus_core::ports::{AgentChunk, AgentExit, ChunkSink, FsChangeSink};
+use gryphus_core::ports::{
+    AgentChunk, AgentExit, ChunkSink, FsChangeSink, ThreadRole, ThreadTuning,
+};
 use gryphus_core::{DomainEvent, EventSink, RelPath};
 
 use crate::fakes::lock;
@@ -111,5 +113,33 @@ impl FsChangeSink for CollectingFsSink {
     fn changed_ignored(&self, paths: Vec<RelPath>) {
         lock(&self.ignored).extend(paths.iter().cloned());
         lock(&self.paths).extend(paths);
+    }
+}
+
+/// Registra qué hilo pidió qué [`ThreadRole`] (por el nombre del hilo).
+#[derive(Debug, Default)]
+pub struct RecordingThreadTuning {
+    calls: Mutex<Vec<(String, ThreadRole)>>,
+}
+
+impl RecordingThreadTuning {
+    /// `(nombre del hilo, papel)` en el orden en que se pidieron.
+    pub fn calls(&self) -> Vec<(String, ThreadRole)> {
+        lock(&self.calls).clone()
+    }
+
+    /// Papel que pidió el primer hilo cuyo nombre termina en `suffix`.
+    pub fn role_of(&self, suffix: &str) -> Option<ThreadRole> {
+        lock(&self.calls)
+            .iter()
+            .find(|(name, _)| name.ends_with(suffix))
+            .map(|(_, role)| *role)
+    }
+}
+
+impl ThreadTuning for RecordingThreadTuning {
+    fn tune_current_thread(&self, role: ThreadRole) {
+        let name = std::thread::current().name().unwrap_or_default().to_owned();
+        lock(&self.calls).push((name, role));
     }
 }

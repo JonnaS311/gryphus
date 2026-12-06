@@ -4,10 +4,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gryphus_agents::PtyRuntime;
-use gryphus_core::ports::{AgentChunk, AgentRuntimePort, PortErrorKind, SpawnSpec, TermSize};
+use gryphus_core::ports::{
+    AgentChunk, AgentRuntimePort, PortErrorKind, SpawnSpec, TermSize, ThreadRole,
+};
 use gryphus_core::{AgentId, ProviderConfig};
 use gryphus_testkit::contracts::assert_kind;
-use gryphus_testkit::{fake_agent_bin, wait_until, CollectingChunkSink};
+use gryphus_testkit::{fake_agent_bin, wait_until, CollectingChunkSink, RecordingThreadTuning};
 
 const T: Duration = Duration::from_secs(10);
 
@@ -123,5 +125,29 @@ fn npm_style_cmd_shims_are_launched() {
         "{}",
         sink.output()
     );
+    runtime.kill_all();
+}
+
+/// Lector y flusher llevan el eco de la terminal (`Interactive`); el waiter solo
+/// espera al proceso (`Background`). Cada hilo se ajusta a sí mismo al empezar.
+#[test]
+fn agent_threads_declare_their_role() {
+    let dir = tempfile::tempdir().unwrap();
+    let tuning = Arc::new(RecordingThreadTuning::default());
+    let runtime = PtyRuntime::new().with_thread_tuning(tuning.clone());
+    let (agent, _sink) = start(&runtime, dir.path());
+    assert!(wait_until(T, || tuning.calls().len() == 3));
+    let prefix = format!("gryphus-agent-{}-", agent.get());
+    assert!(
+        tuning
+            .calls()
+            .iter()
+            .all(|(name, _)| name.starts_with(&prefix)),
+        "{:?}",
+        tuning.calls()
+    );
+    assert_eq!(tuning.role_of("-reader"), Some(ThreadRole::Interactive));
+    assert_eq!(tuning.role_of("-flusher"), Some(ThreadRole::Interactive));
+    assert_eq!(tuning.role_of("-waiter"), Some(ThreadRole::Background));
     runtime.kill_all();
 }

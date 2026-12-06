@@ -1,5 +1,8 @@
 //! Watcher recursivo con debounce. Un hilo agrupa los eventos de `notify` durante
 //! `debounce` y entrega un lote ordenado y sin duplicados.
+//!
+//! El hilo se declara [`ThreadRole::Background`]: vigilar puede esperar unos
+//! milisegundos (ya se agrupa durante `debounce`).
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
@@ -9,18 +12,32 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use gryphus_core::ports::{FsChangeSink, PortError, PortErrorKind, PortResult, Subscription};
+use gryphus_core::ports::{
+    FsChangeSink, PortError, PortErrorKind, PortResult, Subscription, ThreadRole, ThreadTuning,
+};
 use gryphus_core::RelPath;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use notify::{EventKind, RecursiveMode, Watcher};
 
 use crate::TMP_MARKER;
 
+/// Cómo vigila el watcher; ver [`crate::LocalFs::with_new_dir_rescan`].
+pub(crate) struct Settings {
+    pub(crate) debounce: Duration,
+    pub(crate) rescan_new_dirs: bool,
+    pub(crate) threads: Arc<dyn ThreadTuning>,
+}
+
 pub(crate) fn start(
     root: &Path,
-    debounce: Duration,
+    settings: Settings,
     sink: Arc<dyn FsChangeSink>,
 ) -> PortResult<Subscription> {
+    let Settings {
+        debounce,
+        rescan_new_dirs,
+        threads,
+    } = settings;
     if !root.is_dir() {
         return Err(PortError::new(
             PortErrorKind::NotFound,
@@ -30,24 +47,9 @@ pub(crate) fn start(
     let (tx, rx) = mpsc::channel::<PathBuf>();
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         let Ok(event) = res else { return };
-        // Las lecturas no cambian nada. En Linux (inotify) llegan como `Access` y,
-        // si no se descartan, leer `.git` (p. ej. `git worktree list` al recibir
-        // un cambio de git) vuelve a disparar el watcher en un bucle sin fin.
-        if matches!(event.kind, EventKind::Access(_)) {
-            return;
-        }
-        let created = matches!(event.kind, EventKind::Create(_));
-        for path in event.paths {
-            // inotify vigila un directorio nuevo solo después de crearse: lo que
-            // se escribió dentro en ese intervalo no genera eventos. Se recorre.
-            if created && path.is_dir() {
-                let mut budget = NEW_DIR_BUDGET;
-                walk_new_dir(&path, &mut budget, &mut |p| {
-                    let _ = tx.send(p);
-                });
-            }
-            let _ = tx.send(path);
-        }
+        expand_event(event, rescan_new_dirs, &mut |p| {
+            let _ = tx.send(p);
+        });
     })
     .map_err(|e| PortError::new(PortErrorKind::Io, e.to_string()))?;
     watcher
@@ -61,6 +63,7 @@ pub(crate) fn start(
     thread::Builder::new()
         .name("gryphus-fs-watch".into())
         .spawn(move || {
+            threads.tune_current_thread(ThreadRole::Background);
             while let Ok(first) = rx.recv() {
                 let mut batch = BTreeSet::new();
                 batch.extend(to_rel(&roots, &first));
@@ -94,6 +97,30 @@ pub(crate) fn start(
         stop_flag.store(true, Ordering::SeqCst);
         drop(watcher); // cierra el canal: el hilo termina
     }))
+}
+
+/// Rutas que aporta un evento de `notify` al lote.
+///
+/// Las lecturas no cambian nada. En Linux (inotify) llegan como `Access` y, si no
+/// se descartan, leer `.git` (p. ej. `git worktree list` al recibir un cambio de
+/// git) vuelve a disparar el watcher en un bucle sin fin.
+///
+/// Con `rescan_new_dirs`, de un directorio recién creado se reporta también su
+/// contenido: inotify lo vigila solo después de crearse y lo que se escribió
+/// dentro en ese intervalo no genera eventos. Sin él (FSEvents ya reporta todo el
+/// subárbol) ni siquiera se consulta si la ruta es un directorio.
+fn expand_event(event: notify::Event, rescan_new_dirs: bool, report: &mut dyn FnMut(PathBuf)) {
+    if matches!(event.kind, EventKind::Access(_)) {
+        return;
+    }
+    let rescan = rescan_new_dirs && matches!(event.kind, EventKind::Create(_));
+    for path in event.paths {
+        if rescan && path.is_dir() {
+            let mut budget = NEW_DIR_BUDGET;
+            walk_new_dir(&path, &mut budget, report);
+        }
+        report(path);
+    }
 }
 
 /// Máximo de entradas que se reportan al recorrer un directorio recién creado
@@ -270,6 +297,59 @@ mod tests {
 
     fn rel(s: &str) -> RelPath {
         RelPath::parse(s).unwrap()
+    }
+
+    fn expanded(event: notify::Event, rescan_new_dirs: bool) -> Vec<PathBuf> {
+        let mut seen = Vec::new();
+        expand_event(event, rescan_new_dirs, &mut |p| seen.push(p));
+        seen.sort();
+        seen
+    }
+
+    #[test]
+    fn new_dir_is_walked_only_when_rescan_is_enabled() {
+        use notify::event::{CreateKind, ModifyKind};
+        let dir = tempfile::tempdir().unwrap();
+        let new_dir = dir.path().join("nuevo");
+        std::fs::create_dir_all(new_dir.join("sub")).unwrap();
+        std::fs::write(new_dir.join("sub/a.txt"), "").unwrap();
+        let created =
+            || notify::Event::new(EventKind::Create(CreateKind::Folder)).add_path(new_dir.clone());
+
+        assert_eq!(
+            expanded(created(), true),
+            [
+                new_dir.clone(),
+                new_dir.join("sub"),
+                new_dir.join("sub/a.txt")
+            ],
+            "inotify (Linux): se recorre lo que ya hay dentro"
+        );
+        assert_eq!(
+            expanded(created(), false),
+            std::slice::from_ref(&new_dir),
+            "FSEvents (macOS): solo la ruta del evento"
+        );
+
+        // Solo las creaciones se recorren; las modificaciones nunca.
+        let modified =
+            notify::Event::new(EventKind::Modify(ModifyKind::Any)).add_path(new_dir.clone());
+        assert_eq!(expanded(modified, true), std::slice::from_ref(&new_dir));
+        // Crear un archivo no es crear un directorio: nada que recorrer.
+        let file = new_dir.join("sub/a.txt");
+        let created_file =
+            notify::Event::new(EventKind::Create(CreateKind::File)).add_path(file.clone());
+        assert_eq!(expanded(created_file, true), [file]);
+    }
+
+    #[test]
+    fn reads_never_reach_the_batch() {
+        use notify::event::AccessKind;
+        let dir = tempfile::tempdir().unwrap();
+        let read = notify::Event::new(EventKind::Access(AccessKind::Read))
+            .add_path(dir.path().join(".git/HEAD"));
+        assert!(expanded(read.clone(), true).is_empty());
+        assert!(expanded(read, false).is_empty());
     }
 
     #[test]
