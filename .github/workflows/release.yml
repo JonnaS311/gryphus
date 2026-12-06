@@ -4,8 +4,12 @@ name: Release
 #   1. Sube `version` en [workspace.package] de Cargo.toml (p. ej. 0.2.0) y haz commit.
 #   2. git tag v0.2.0 && git push origin v0.2.0
 # El release se crea en borrador, se adjuntan los instaladores y solo se publica
-# si todas las plataformas compilan. Las versiones 0.x y las que llevan sufijo
-# (v1.0.0-rc.1) se marcan como pre-release.
+# si todas las plataformas compilan. Las versiones con sufijo (v1.0.0-rc.1) se
+# marcan como pre-release. Las 0.x no: el updater lee
+# /releases/latest/download/latest.json y GitHub se salta los pre-releases.
+#
+# Los artefactos del updater se firman con los secrets TAURI_SIGNING_PRIVATE_KEY
+# y TAURI_SIGNING_PRIVATE_KEY_PASSWORD (ver docs/updates.md).
 
 on:
   push:
@@ -39,7 +43,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           prerelease=false
-          if [[ "$GITHUB_REF_NAME" == v0.* || "$GITHUB_REF_NAME" == *-* ]]; then prerelease=true; fi
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease=true; fi
           id=$(gh api "repos/$GITHUB_REPOSITORY/releases" \
             -f tag_name="$GITHUB_REF_NAME" \
             -f name="Gryphus $GITHUB_REF_NAME" \
@@ -91,6 +95,8 @@ jobs:
       - uses: tauri-apps/tauri-action@action-v1.0.0
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           releaseId: ${{ needs.create.outputs.id }}
           tauriScript: cargo tauri

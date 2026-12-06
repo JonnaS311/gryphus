@@ -27,6 +27,9 @@ tauri-build = { workspace = true }
 [dependencies]
 tauri = { workspace = true }
 tauri-plugin-dialog = { workspace = true }
+tauri-plugin-updater = { workspace = true }
+# `generate_context!` lo usa para embeber la sección `plugins` de tauri.conf.json.
+serde_json = { workspace = true }
 arboard = { workspace = true }
 trash = { workspace = true }
 gryphus-core = { workspace = true }

@@ -180,6 +180,20 @@ impl AppState {
         lock(&self.close_guards).contains(label)
     }
 
+    /// Alguna ventana perdería algo al cerrarse (agentes activos, cambios sin guardar).
+    pub fn any_close_guard(&self) -> bool {
+        !lock(&self.close_guards).is_empty()
+    }
+
+    /// Cierra los proyectos de todas las ventanas (detiene agentes y guarda),
+    /// p. ej. antes de instalar una actualización y reiniciar.
+    pub fn close_all(&self) {
+        let labels: Vec<String> = self.registry().by_label.keys().cloned().collect();
+        for label in labels {
+            self.close_window(&label);
+        }
+    }
+
     /// Al destruirse una ventana: suelta su terminal, detiene sus agentes y guarda.
     pub fn close_window(&self, label: &str) {
         self.set_close_guard(label, false);
@@ -229,6 +243,26 @@ mod tests {
 
         assert!(last.take_restore());
         assert!(!last.take_restore());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn close_guards_and_close_all() {
+        let dir = std::env::temp_dir().join(format!("gryphus-state-{}", std::process::id()));
+        let state = AppState::new(&dir, dir.join("config.toml"));
+        assert!(!state.any_close_guard());
+        state.set_close_guard("main", true);
+        state.set_close_guard("project-b", true);
+        assert!(state.any_close_guard());
+        state.set_close_guard("project-b", false);
+        assert!(state.any_close_guard());
+
+        state.registry().bind("main", session("/a"));
+        state.registry().bind("project-b", session("/b"));
+        state.close_all();
+        assert!(!state.any_close_guard());
+        assert!(state.registry().session("main").is_none());
+        assert!(state.registry().session("project-b").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -1,7 +1,7 @@
 //! Raíz de la UI: bienvenida o espacio de trabajo, eventos y atajos globales.
 
 use gryphus_ipc::{
-    event, AgentEvent, AgentStatusEvent, FeatureEvent, FilesChangedEvent, WorktreeEvent,
+    event, AgentEvent, AgentStatusEvent, FeatureEvent, FilesChangedEvent, UpdateDto, WorktreeEvent,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -108,6 +108,7 @@ pub fn App() -> impl IntoView {
         <ConfirmDialog/>
         <ContextMenuHost/>
         <ErrorToast/>
+        <UpdateBanner/>
     }
 }
 
@@ -344,6 +345,73 @@ fn ConfirmDialog() -> impl IntoView {
                     </section>
                 }
             })
+    }
+}
+
+/// Aviso de versión nueva ya descargada (ver docs/updates.md). Nunca reinicia
+/// solo: si no se acepta, se instala al cerrar la app.
+#[component]
+fn UpdateBanner() -> impl IntoView {
+    let store = expect_context::<Store>();
+    let update = RwSignal::new(None::<UpdateDto>);
+    let dismissed = RwSignal::new(false);
+    let installing = RwSignal::new(false);
+    // Primero el evento y después la consulta: la descarga pudo terminar antes de
+    // montarse la UI (o esta es una ventana abierta más tarde).
+    listen(event::UPDATE_READY, move |u: UpdateDto| update.set(Some(u)));
+    spawn_local(async move {
+        if let Ok(Some(u)) = ipc::update_status().await {
+            update.set(Some(u));
+        }
+    });
+
+    let install = move |_| {
+        installing.set(true);
+        spawn_local(async move {
+            let mut res = ipc::install_update(false).await;
+            if matches!(&res, Err(e) if e.code == "UPDATE_BLOCKED")
+                && store
+                    .ask(
+                        "Hay agentes en ejecución o cambios sin guardar (en esta u otra ventana). \
+                         Al reiniciar para actualizar se detendrán y se perderán los cambios \
+                         sin guardar. ¿Continuar?",
+                    )
+                    .await
+            {
+                res = ipc::install_update(true).await;
+            }
+            // Si todo fue bien la app se reinicia y no se llega aquí.
+            installing.set(false);
+            match res {
+                Err(e) if e.code != "UPDATE_BLOCKED" => store.report(e),
+                _ => {}
+            }
+        });
+    };
+
+    move || {
+        let u = update.get().filter(|_| !dismissed.get())?;
+        Some(view! {
+            <div class="update-banner" role="status" title=u.notes.clone().unwrap_or_default()>
+                <span>{format!("Nueva versión {} disponible", u.version)}</span>
+                <button
+                    id="update-install"
+                    class="primary"
+                    disabled=move || installing.get()
+                    on:click=install
+                >
+                    {move || if installing.get() { "Instalando…" } else { "Reiniciar para actualizar" }}
+                </button>
+                <button
+                    class="icon"
+                    title="Más tarde (se instalará al cerrar Gryphus)"
+                    aria-label="Más tarde"
+                    on:click=move |_| dismissed.set(true)
+                >
+                    "×"
+                </button>
+            </div>
+        })
     }
 }
 

@@ -10,6 +10,7 @@ mod reveal;
 pub mod shell_env;
 pub mod startup;
 pub mod state;
+mod updater;
 
 use tauri::webview::PageLoadEvent;
 use tauri::{Emitter, Manager};
@@ -39,6 +40,8 @@ pub fn run() {
     let builder = builder.menu(menu::build).on_menu_event(menu::on_event);
     builder
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updater::PendingUpdate::default())
         .on_page_load(|_, payload| match payload.event() {
             PageLoadEvent::Started => startup::trace("page_started"),
             PageLoadEvent::Finished => startup::trace("page_finished"),
@@ -62,6 +65,10 @@ pub fn run() {
             startup::trace("window_build_start");
             window_builder(app, "main", "Gryphus").build()?;
             startup::trace("window_built");
+            // En segundo plano: no retrasa la apertura y, si falla, se ignora.
+            if updater::enabled() {
+                tauri::async_runtime::spawn(updater::check(app.handle().clone()));
+            }
             Ok(())
         })
         .on_window_event(|window, event| match event {
@@ -116,7 +123,18 @@ pub fn run() {
             commands::ui_ready,
             commands::set_close_guard,
             commands::confirm_close,
+            commands::update_status,
+            commands::install_update,
         ])
-        .run(tauri::generate_context!())
-        .expect("error al iniciar Gryphus");
+        .build(tauri::generate_context!())
+        .expect("error al iniciar Gryphus")
+        .run(|app, event| {
+            // Actualización descargada que el usuario no instaló: se instala al salir
+            // (los proyectos ya se cerraron y guardaron al destruirse sus ventanas).
+            if let tauri::RunEvent::Exit = event {
+                if let Err(e) = updater::install_pending(app) {
+                    eprintln!("gryphus: no se pudo instalar la actualización: {e}");
+                }
+            }
+        });
 }

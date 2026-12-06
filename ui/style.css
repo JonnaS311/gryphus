@@ -272,6 +272,7 @@ input:focus, select:focus { outline: 1px solid var(--accent); outline-offset: -1
 .welcome { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
 .welcome h1 { margin: 0; font-size: 32px; letter-spacing: 0.02em; }
 .welcome form input { width: 380px; }
+.update-banner { position: fixed; left: 16px; bottom: 36px; display: flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--accent); color: var(--text); padding: 8px 8px 8px 12px; border-radius: 6px; z-index: 10; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
 .toast { position: fixed; right: 16px; bottom: 36px; max-width: 480px; background: #3a1d22; border: 1px solid var(--red); color: var(--text); padding: 10px 12px; border-radius: 6px; cursor: pointer; z-index: 10; }
 
 /* Menú contextual y renombrar en línea */

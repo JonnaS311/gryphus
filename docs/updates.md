@@ -1,6 +1,13 @@
 # Actualizaciones automáticas
 
-> Estado: **propuesta, sin implementar.** Este documento describe cómo añadir auto-actualización a Gryphus y qué hay que decidir antes de hacerlo.
+> Estado: **implementado en código; falta configurar las claves de firma** (ver "Pasos manuales" al final).
+>
+> Decisiones tomadas:
+> 1. **Pre-releases:** las `0.x` ya no se marcan como pre-release; solo las que llevan sufijo (`-rc.1`, `-beta`).
+> 2. **Experiencia:** aviso *"Nueva versión X disponible — Reiniciar para actualizar"*; si se ignora, se instala al cerrar la app. Con agentes activos o cambios sin guardar (en cualquier ventana) se pide confirmación.
+> 3. **Canales:** sin canal beta por ahora.
+>
+> Implementación: `src-tauri/src/updater.rs` (búsqueda y descarga en segundo plano, instalación al salir), comandos `update_status` / `install_update` y evento `update:ready` en `gryphus-ipc`, aviso `UpdateBanner` en `ui/src/app.rs`. No se usa `tauri-plugin-process`: el reinicio lo hace `AppHandle::restart` desde Rust y la UI no llama a los plugins desde JS, así que tampoco hacen falta permisos nuevos en `capabilities/default.json`. La búsqueda se omite en builds de desarrollo, con `GRYPHUS_NO_UPDATER=1` (lo usan las e2e) y en Linux fuera de un AppImage.
 
 ## Objetivo
 
@@ -153,11 +160,20 @@ Si se reinicia con agentes vivos, debería pedirse confirmación, igual que al c
 
 Quien tenga instalada una versión sin el updater (la 0.2.0 o anteriores) tiene que instalar **a mano** la primera versión que lo traiga. A partir de ahí, las actualizaciones son automáticas.
 
-## Decisiones pendientes
+## Decisiones (resueltas: ver el estado al principio)
 
 1. **Pre-releases:** ¿dejar de marcar `0.x` como pre-release o alojar `latest.json` aparte?
 2. **Experiencia de usuario:** ¿aviso con botón "Reiniciar para actualizar", o instalación silenciosa al cerrar?
 3. **Canales:** ¿hace falta un canal beta separado del estable? (Solo viable si `latest.json` se aloja aparte.)
+
+## Pasos manuales
+
+1. Generar las claves: `cargo tauri signer generate -w ~/.tauri/gryphus.key` (con contraseña).
+2. Pegar el contenido de `~/.tauri/gryphus.key.pub` en `plugins.updater.pubkey` de `src-tauri/tauri.conf.json` (sustituye a `REEMPLAZAR_CON_LA_CLAVE_PUBLICA_DEL_UPDATER`).
+3. Crear en GitHub (Settings → Secrets and variables → Actions) los secrets `TAURI_SIGNING_PRIVATE_KEY` (contenido de `~/.tauri/gryphus.key`) y `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+4. Guardar la clave privada y su contraseña en un gestor de contraseñas.
+5. Para `cargo tauri build` en local, exportar las mismas dos variables de entorno: con `createUpdaterArtifacts` activo el build falla sin la clave privada.
+6. Publicar una versión (p. ej. `v0.4.0`) e instalarla a mano; comprobar con `v0.4.1` que la actualización llega.
 
 ## Referencias
 

@@ -220,6 +220,17 @@ pub async fn confirm_close() -> IpcResult<()> {
     call(cmd::CONFIRM_CLOSE).await
 }
 
+/// Actualización ya descargada, si la hay.
+pub async fn update_status() -> IpcResult<Option<UpdateDto>> {
+    call(cmd::UPDATE_STATUS).await
+}
+
+/// Instala la actualización y reinicia. Sin `force` falla con `UPDATE_BLOCKED`
+/// si alguna ventana tiene agentes activos o cambios sin guardar.
+pub async fn install_update(force: bool) -> IpcResult<()> {
+    invoke(cmd::INSTALL_UPDATE, Some(&InstallUpdateReq { force })).await
+}
+
 /// Marca el arranque en frío (ms desde el inicio del proceso).
 pub async fn ui_ready() -> IpcResult<u64> {
     call(cmd::UI_READY).await
