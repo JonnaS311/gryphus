@@ -150,6 +150,89 @@ impl Fixture {
 pub struct App {
     pub client: Client,
     driver: tokio::process::Child,
+    /// Log de tauri-driver y de la app (su stdout/stderr).
+    driver_log: PathBuf,
+}
+
+/// Registro en la WebView de lo que sirve para entender un fallo: teclado, foco,
+/// entrada de texto, errores de JS y `console.error`/`console.warn`. Guarda las
+/// últimas entradas en `window.__e2eLog`. Idempotente.
+const RECORDER: &str = r#"
+if (window.__e2eLog) return null;
+const log = (window.__e2eLog = []);
+const push = (entry) => {
+  log.push(`${Math.round(performance.now())}ms ${entry}`);
+  if (log.length > 400) log.shift();
+};
+const describe = (el) => {
+  if (!el || !el.tagName) return String(el);
+  let s = el.tagName.toLowerCase();
+  if (el.id) s += '#' + el.id;
+  if (typeof el.className === 'string' && el.className.trim())
+    s += '.' + el.className.trim().split(/\s+/).slice(0, 3).join('.');
+  if (el.dataset && el.dataset.path) s += `[data-path="${el.dataset.path}"]`;
+  return s;
+};
+window.__e2eDescribe = describe;
+const mods = (e) => (e.ctrlKey ? 'Ctrl+' : '') + (e.metaKey ? 'Meta+' : '') + (e.altKey ? 'Alt+' : '') + (e.shiftKey ? 'Shift+' : '');
+for (const type of ['keydown', 'keyup']) {
+  document.addEventListener(type, (e) => push(`${type} ${mods(e)}${e.key} → ${describe(e.target)}`), true);
+}
+document.addEventListener('beforeinput', (e) => push(`beforeinput ${e.inputType} ${JSON.stringify(e.data)} → ${describe(e.target)}`), true);
+document.addEventListener('focusin', (e) => push(`focus → ${describe(e.target)}`), true);
+window.addEventListener('error', (e) => push(`ERROR ${e.message} (${e.filename}:${e.lineno})`));
+window.addEventListener('unhandledrejection', (e) => push(`ERROR promesa: ${e.reason && (e.reason.stack || e.reason.message) || e.reason}`));
+for (const level of ['error', 'warn']) {
+  const original = console[level].bind(console);
+  console[level] = (...args) => {
+    push(`console.${level} ${args.map((a) => (a && a.stack) || String(a)).join(' ')}`);
+    original(...args);
+  };
+}
+return null;
+"#;
+
+/// Estado de la WebView en el momento del fallo.
+const SNAPSHOT: &str = r#"
+const describe = window.__e2eDescribe || ((el) => el && el.tagName);
+let terminal = null;
+try { terminal = window.GryphusJs && window.GryphusJs.debugTerminalText(); } catch (e) { terminal = String(e); }
+return {
+  url: location.href,
+  active: describe(document.activeElement),
+  toast: document.querySelector('.toast')?.textContent ?? null,
+  confirm: document.querySelector('.confirm')?.textContent ?? null,
+  log: window.__e2eLog ?? null,
+  terminal: terminal ? terminal.trimEnd().split('\n').slice(-60).join('\n') : null,
+  html: document.documentElement.outerHTML,
+};
+"#;
+
+/// Si la prueba falla (pánico) con la app abierta, se guarda el informe del fallo
+/// antes de cerrarla. Todas las e2e usan el runtime multihilo de tokio.
+impl Drop for App {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            return;
+        }
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        if rt.runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread {
+            return;
+        }
+        tokio::task::block_in_place(|| {
+            rt.block_on(async {
+                let report = self.report_failure();
+                if tokio::time::timeout(Duration::from_secs(20), report)
+                    .await
+                    .is_err()
+                {
+                    eprintln!("e2e: el informe del fallo no terminó en 20 s");
+                }
+            });
+        });
+    }
 }
 
 pub async fn wait_for<F, Fut>(what: &str, mut cond: F)
@@ -225,12 +308,91 @@ impl App {
             )
         })
         .expect("sesión WebDriver con la app");
-        Self { client, driver }
+        let app = Self {
+            client,
+            driver,
+            driver_log: log_path,
+        };
+        app.record().await;
+        app
+    }
+
+    /// Activa el registro de eventos de la WebView ([`RECORDER`]). Se llama al
+    /// arrancar y antes de cada clic o tecla: abrir un proyecto recarga la página.
+    async fn record(&self) {
+        let _ = self.client.execute(RECORDER, vec![]).await;
+    }
+
+    /// Guarda en `target/e2e-failures/<prueba>/` lo necesario para saber por qué
+    /// falló: captura, HTML, foco, eventos recientes, errores de JS, terminal y log
+    /// del driver; e imprime un resumen (queda en el log de CI).
+    async fn report_failure(&self) {
+        let test = std::thread::current()
+            .name()
+            .unwrap_or("sin-nombre")
+            .replace([':', '/', '\\'], "_");
+        let dir = workspace().join("target").join("e2e-failures").join(&test);
+        let _ = std::fs::create_dir_all(&dir);
+        let mut summary = format!(
+            "\n━━━━ e2e: fallo en `{test}` ━━━━\ndetalles: {}\n",
+            dir.display()
+        );
+
+        if let Ok(png) = self.client.screenshot().await {
+            let _ = std::fs::write(dir.join("pantalla.png"), png);
+        }
+        match self.client.execute(SNAPSHOT, vec![]).await {
+            Ok(snap) => {
+                let text = |k: &str| snap[k].as_str().unwrap_or_default().to_owned();
+                let _ = std::fs::write(dir.join("dom.html"), text("html"));
+                if let Some(t) = snap["terminal"].as_str() {
+                    let _ = std::fs::write(dir.join("terminal.txt"), t);
+                }
+                let log: Vec<String> =
+                    serde_json::from_value(snap["log"].clone()).unwrap_or_default();
+                let _ = std::fs::write(dir.join("eventos.txt"), log.join("\n"));
+                summary += &format!("url: {}\nfoco: {}\n", text("url"), text("active"));
+                for key in ["toast", "confirm"] {
+                    if let Some(v) = snap[key].as_str() {
+                        summary += &format!("{key}: {v}\n");
+                    }
+                }
+                if snap["log"].is_null() {
+                    summary += "eventos: sin registro (¿se recargó la página?)\n";
+                } else {
+                    let errors: Vec<&String> = log
+                        .iter()
+                        .filter(|l| l.contains("ERROR") || l.contains("console."))
+                        .collect();
+                    if !errors.is_empty() {
+                        summary += "errores de JS / consola:\n";
+                        for l in errors.iter().rev().take(10).rev() {
+                            summary += &format!("  {l}\n");
+                        }
+                    }
+                    summary += "últimos eventos:\n";
+                    for l in log.iter().rev().take(25).rev() {
+                        summary += &format!("  {l}\n");
+                    }
+                }
+                if let Some(t) = snap["terminal"].as_str() {
+                    let tail: Vec<&str> = t.lines().rev().take(8).collect();
+                    summary += "terminal (final):\n";
+                    for l in tail.into_iter().rev() {
+                        summary += &format!("  | {l}\n");
+                    }
+                }
+            }
+            Err(e) => summary += &format!("la WebView no respondió: {e}\n"),
+        }
+        let _ = std::fs::copy(&self.driver_log, dir.join("tauri-driver.log"));
+        eprintln!("{summary}━━━━");
     }
 
     /// Cierra la ventana (la app guarda y detiene sus agentes) y el driver.
     pub async fn quit(mut self) {
-        let _ = self.client.close().await;
+        // `close` consume el cliente; `Client` es un manejador clonable.
+        let _ = self.client.clone().close().await;
         tokio::time::sleep(Duration::from_millis(500)).await;
         let _ = self.driver.kill().await;
     }
@@ -274,6 +436,7 @@ impl App {
 
     pub async fn click(&self, css: &str) {
         self.wait_css(css).await;
+        self.record().await;
         self.client
             .find(Locator::Css(css))
             .await
@@ -490,6 +653,7 @@ impl App {
     }
 
     pub async fn type_active(&self, keys: &str) {
+        self.record().await;
         self.client
             .active_element()
             .await

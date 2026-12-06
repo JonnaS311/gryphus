@@ -136,6 +136,7 @@ jobs:
         with:
           name: e2e-${{ matrix.suite }}
           path: |
+            target/e2e-failures
             target/e2e-screens
             target/e2e-logs
           if-no-files-found: ignore
