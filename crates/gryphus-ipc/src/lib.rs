@@ -77,6 +77,13 @@ pub mod cmd {
     pub const SET_CLOSE_GUARD: &str = "set_close_guard";
     /// La UI confirmó el cierre: destruye la ventana (detiene agentes y guarda).
     pub const CONFIRM_CLOSE: &str = "confirm_close";
+    /// Actualización ya descargada y lista para instalar, si la hay.
+    /// Devuelve `Option<`[`super::UpdateDto`]`>`.
+    pub const UPDATE_STATUS: &str = "update_status";
+    /// Instala la actualización descargada y reinicia la app. Req:
+    /// [`super::InstallUpdateReq`]. Sin `force`, falla con `UPDATE_BLOCKED` si
+    /// alguna ventana tiene la guarda de cierre activa.
+    pub const INSTALL_UPDATE: &str = "install_update";
 }
 
 /// Nombres de eventos (Rust → ventana del proyecto). Son notificaciones: la UI
@@ -98,6 +105,8 @@ pub mod event {
     pub const WORKTREES_CHANGED: &str = "worktrees:changed";
     /// Se pidió cerrar la ventana con la guarda activa. Payload: `()`
     pub const CLOSE_REQUESTED: &str = "window:close-requested";
+    /// Se descargó una versión nueva (a todas las ventanas). Payload: [`super::UpdateDto`]
+    pub const UPDATE_READY: &str = "update:ready";
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -312,6 +321,12 @@ pub struct CloseGuardReq {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstallUpdateReq {
+    /// Instalar aunque haya agentes activos o cambios sin guardar (ya confirmado).
+    pub force: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorktreeReq {
     pub worktree: u64,
 }
@@ -434,6 +449,16 @@ pub struct GitOverviewDto {
     pub branches: Vec<BranchDto>,
 }
 
+// ── Actualizaciones ──────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateDto {
+    /// Versión nueva (p. ej. `0.4.0`).
+    pub version: String,
+    /// Notas del release, si las hay.
+    pub notes: Option<String>,
+}
+
 // ── Payloads de eventos ──────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -523,6 +548,10 @@ mod tests {
             cmd::GIT_DIFF,
             cmd::GIT_OVERVIEW,
             cmd::UI_READY,
+            cmd::SET_CLOSE_GUARD,
+            cmd::CONFIRM_CLOSE,
+            cmd::UPDATE_STATUS,
+            cmd::INSTALL_UPDATE,
         ];
         let unique: std::collections::HashSet<_> = names.iter().collect();
         assert_eq!(unique.len(), names.len());

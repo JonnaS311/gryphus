@@ -25,9 +25,21 @@
     "license": "MIT",
     "homepage": "https://github.com/JonnaS311/gryphus",
     "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"],
+    "createUpdaterArtifacts": true,
     "macOS": {
       "minimumSystemVersion": "11.0",
       "signingIdentity": "-"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEMxQzQ1RjgyRTIxODE3NTUKUldSVkZ4amlnbC9Fd1dxU1hZUnBERVJIeEM4OHdKSUU0MkVYSXFPV0hBWkYweHpCZ0FEU1ZBYmMK",
+      "endpoints": [
+        "https://github.com/JonnaS311/gryphus/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

@@ -184,6 +184,8 @@ impl App {
             &native_port.to_string(),
         ])
         .env("GRYPHUS_DATA_DIR", &fixture.data)
+        // Las e2e en release no deben buscar actualizaciones en GitHub.
+        .env("GRYPHUS_NO_UPDATER", "1")
         .envs(fixture.env.iter().map(|(k, v)| (k, v)))
         .kill_on_drop(true);
         // Log de tauri-driver/msedgedriver para diagnosticar fallos de sesión.

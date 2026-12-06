@@ -91,6 +91,40 @@ pub fn confirm_close(window: WebviewWindow, state: State<'_, AppState>) -> CmdRe
     window.destroy().map_err(internal)
 }
 
+// ── Actualizaciones ──────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub fn update_status(pending: State<'_, crate::updater::PendingUpdate>) -> Option<UpdateDto> {
+    pending.info()
+}
+
+#[tauri::command]
+pub async fn install_update(app: AppHandle, req: InstallUpdateReq) -> CmdResult<()> {
+    if !req.force && app.state::<AppState>().any_close_guard() {
+        return Err(IpcError {
+            code: "UPDATE_BLOCKED".into(),
+            message: "hay agentes activos o cambios sin guardar".into(),
+        });
+    }
+    if app
+        .state::<crate::updater::PendingUpdate>()
+        .info()
+        .is_none()
+    {
+        return Err(IpcError {
+            code: "NO_UPDATE".into(),
+            message: "no hay ninguna actualización descargada".into(),
+        });
+    }
+    blocking(move || {
+        // Antes de instalar: en Windows el instalador termina el proceso.
+        app.state::<AppState>().close_all();
+        crate::updater::install_pending(&app).map_err(internal)?;
+        app.restart()
+    })
+    .await
+}
+
 // ── Proyecto y ventanas ──────────────────────────────────────────────────────
 
 #[tauri::command]
