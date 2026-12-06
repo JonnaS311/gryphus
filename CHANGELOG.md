@@ -3,6 +3,16 @@
 Cambios notables de cada versión de Gryphus. Los instaladores están en
 [Releases](https://github.com/JonnaS311/gryphus/releases).
 
+## [0.4.1] - 2026-12-06
+
+### Mejoras
+
+- **Ctrl+F en el editor se ve como en el diff:** un buscador flotante arriba a la
+  derecha (sin empujar el texto) con contador "N de M", Enter / Mayús+Enter,
+  distinguir mayúsculas ("Aa") y Esc para cerrar. Reemplazar sigue disponible con
+  el botón ›. Los aciertos se marcan con los mismos colores que en el diff.
+- Primera versión que llega por el actualizador automático desde la 0.4.0.
+
 ## [0.4.0] - 2026-12-05
 
 ### Novedades

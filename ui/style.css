@@ -280,11 +280,16 @@ input:focus, select:focus { outline: 1px solid var(--accent); outline-offset: -1
 .find-count { min-width: 82px; text-align: center; white-space: nowrap; }
 .find-bar button.icon { padding: 2px 6px; border-radius: 4px; }
 .find-bar button.icon.on { color: var(--accent); background: rgba(106, 167, 255, 0.15); }
-/* Búsqueda del editor (panel de CodeMirror, arriba como en VS Code). */
-.editor .cm-panels { background: var(--panel-2); color: var(--text); border-color: var(--border); }
-.editor .cm-panel.cm-search { padding: 6px 8px; font-family: var(--ui-font); font-size: 12px; }
-.editor .cm-panel.cm-search input, .editor .cm-panel.cm-search button { font-family: var(--ui-font); font-size: 12px; }
-.editor .cm-panel.cm-search label { font-size: 12px; }
+/* Búsqueda del editor: panel propio de CodeMirror (ui/js/src/find-panel.js) con el
+   aspecto de `.find-bar`. Flota sobre el texto: el contenedor de paneles no ocupa alto. */
+.editor .cm-panels.cm-panels-top { background: none; border: none; height: 0; overflow: visible; z-index: 5; }
+.editor .find-bar.cm-find { align-items: flex-start; font-family: var(--ui-font); color: var(--text); }
+.find-rows { display: flex; flex-direction: column; gap: 4px; }
+.find-row { display: flex; align-items: center; gap: 4px; }
+.find-row[hidden] { display: none; }
+.find-bar button.find-text-btn { padding: 2px 8px; font-size: 12px; }
+.find-bar button.find-toggle { align-self: center; padding: 2px 4px; font-size: 14px; transition: transform 120ms; }
+.find-bar button.find-toggle.open { transform: rotate(90deg); }
 
 /* Buscador de archivos (Ctrl+G). */
 .finder { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); width: min(620px, calc(100vw - 32px)); display: flex; flex-direction: column; max-height: calc(100vh - 120px); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; z-index: 21; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5); overflow: hidden; }
