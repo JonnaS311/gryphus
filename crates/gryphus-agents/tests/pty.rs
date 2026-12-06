@@ -109,15 +109,13 @@ fn same_size_resize_makes_the_agent_redraw() {
     assert!(wait_until(T, || sink.output().contains("echo: antes")));
     let before = sink.output().len();
     runtime.resize(agent, TermSize::default()).unwrap();
+    // `output()` quita las secuencias ANSI: el redibujo se reconoce porque el
+    // banner y el eco vuelven a salir después del resize.
     assert!(
         wait_until(T, || {
-            let out = sink.output();
-            out.get(before..)
-                .and_then(|tail| {
-                    tail.find("\x1b[2J")
-                        .map(|i| tail[i..].contains("echo: antes"))
-                })
-                .unwrap_or(false)
+            sink.output().get(before..).is_some_and(|tail| {
+                tail.contains("fake-agent ready") && tail.contains("echo: antes")
+            })
         }),
         "sin redibujo tras el resize: {:?}",
         sink.output().get(before..)
