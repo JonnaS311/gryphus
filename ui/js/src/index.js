@@ -14,6 +14,7 @@ import { basicSetup } from 'codemirror';
 import { EditorState, Prec } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { search, openSearchPanel } from '@codemirror/search';
+import { createFindPanel, findTheme } from './find-panel.js';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { rust } from '@codemirror/lang-rust';
 import { javascript } from '@codemirror/lang-javascript';
@@ -472,7 +473,8 @@ export function createEditor(el, onSave, onDirty) {
     ),
     searchKeys,
     basicSetup,
-    search({ top: true }),
+    search({ top: true, createPanel: createFindPanel }),
+    Prec.high(findTheme),
     EditorState.phrases.of(PHRASES),
     oneDark,
     languageFor(name),

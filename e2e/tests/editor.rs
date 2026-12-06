@@ -219,6 +219,69 @@ async fn editor_highlights_by_file_type() {
     app.quit().await;
 }
 
+/// Ctrl+F en el editor abre el mismo buscador flotante que el diff (`.find-bar`):
+/// contador "N de M", Enter / Mayús+Enter, "Aa", reemplazar y Esc para cerrar.
+#[tokio::test(flavor = "multi_thread")]
+async fn editor_find_bar_looks_like_the_diff() {
+    e2e!();
+    let _serial = SERIAL.lock().await;
+    let fx = Fixture::new();
+    let root = fx.repo.root();
+    fx.repo
+        .write_file(root, "notas.txt", "hola mundo\nHola de nuevo\nadiós hola\n");
+    fx.repo.commit_all(root, "notas");
+
+    let app = App::start(&fx).await;
+    app.open_project(&fx.root()).await;
+    app.click(r#".tree-row[data-path="notas.txt"]"#).await;
+    app.wait_text(".cm-content", "hola mundo").await;
+    app.click(".cm-content").await;
+    app.type_active(&format!("{CTRL}f{RELEASE}")).await;
+
+    // El panel de CodeMirror es nuestro `.find-bar`, sin el formulario por defecto.
+    let bar = ".editor .find-bar.cm-find";
+    app.wait_css(bar).await;
+    assert!(!app.exists(".cm-search").await);
+    // Flota: no empuja el texto hacia abajo.
+    let panels = app
+        .script(
+            "return document.querySelector('.editor .cm-panels-top').offsetHeight;",
+            vec![],
+        )
+        .await;
+    assert_eq!(panels, json!(0));
+
+    app.type_active("hola").await;
+    app.wait_text(&format!("{bar} .find-count"), "3").await;
+    app.type_active(ENTER).await;
+    app.wait_text(&format!("{bar} .find-count"), "1 de 3").await;
+    app.type_active(ENTER).await;
+    app.wait_text(&format!("{bar} .find-count"), "2 de 3").await;
+    app.type_active(&format!("{SHIFT}{ENTER}{RELEASE}")).await;
+    app.wait_text(&format!("{bar} .find-count"), "1 de 3").await;
+    app.screenshot("12-editor-buscar").await;
+
+    // "Aa": distingue mayúsculas ("Hola" ya no cuenta).
+    app.click(&format!("{bar} button[aria-pressed]")).await;
+    app.wait_text(&format!("{bar} .find-count"), "de 2").await;
+
+    // Reemplazar todos.
+    app.click(&format!("{bar} .find-toggle")).await;
+    app.type_active("chao").await;
+    app.click(&format!("{bar} .find-replace button:last-child"))
+        .await;
+    app.wait_text(".cm-content", "chao mundo").await;
+    app.wait_text(".cm-content", "Hola de nuevo").await;
+    app.wait_text(".cm-content", "adiós chao").await;
+
+    // Esc cierra y devuelve el foco al texto.
+    app.click(&format!("{bar} .find-input")).await;
+    app.type_active(ESCAPE).await;
+    app.wait_gone(bar).await;
+
+    app.quit().await;
+}
+
 /// Pestañas del editor: abrir varias, cambiar con clic y Ctrl+Tab, conservar el
 /// texto sin guardar, recargar desde disco y cerrar con el diálogo
 /// Cancelar / No guardar / Guardar (el modal real, sin auto-confirmación).
