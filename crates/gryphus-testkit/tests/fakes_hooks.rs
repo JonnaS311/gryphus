@@ -76,6 +76,47 @@ fn agent_runtime_hooks_simulate_output_and_exit() {
     assert_eq!(sink.exited(), Some(AgentExit::Failed("boom".into())));
 }
 
+/// Con `defer_kill_exit`, `kill` deja el proceso vivo y la salida llega con
+/// `finish`, una sola vez (como el runtime real, que la avisa desde otro hilo).
+#[test]
+fn deferred_kill_exits_only_when_the_test_finishes_the_process() {
+    let runtime = FakeAgentRuntime::new();
+    let agent = AgentId::from_raw(3);
+    let exits = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recorder = exits.clone();
+    runtime
+        .spawn(
+            SpawnSpec::new(
+                agent,
+                &ProviderConfig::with_command("claude"),
+                PathBuf::from("/wt"),
+                TermSize::default(),
+            ),
+            Box::new(move |e| recorder.lock().unwrap().push(e)),
+        )
+        .unwrap();
+
+    runtime.defer_kill_exit(true);
+    runtime.kill(agent).unwrap();
+    assert_eq!(runtime.kills(), [agent]);
+    assert!(runtime.is_alive(agent), "sigue vivo hasta que termine");
+    assert!(exits.lock().unwrap().is_empty());
+
+    runtime.finish(agent, AgentExit::Code(None));
+    runtime.finish(agent, AgentExit::Code(None));
+    assert!(!runtime.is_alive(agent));
+    assert_eq!(*exits.lock().unwrap(), [AgentExit::Code(None)]);
+
+    // Sin aplazar, `kill` termina en el acto; un agente desconocido es NotFound.
+    runtime.defer_kill_exit(false);
+    let unknown = AgentId::from_raw(99);
+    assert_eq!(
+        runtime.kill(unknown).map_err(|e| e.kind),
+        Err(PortErrorKind::NotFound)
+    );
+    assert_eq!(runtime.kills(), [agent], "un kill fallido no se anota");
+}
+
 #[test]
 fn crlf_counts_as_a_single_line_break() {
     let runtime = FakeAgentRuntime::new();

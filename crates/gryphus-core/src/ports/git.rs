@@ -103,6 +103,11 @@ pub enum DiffLine {
 }
 
 pub trait GitPort: Send + Sync {
+    /// Crea un repositorio en `dir` (y la carpeta, si falta; su padre debe existir)
+    /// con un commit inicial vacío, para poder crear worktrees desde el principio.
+    /// `AlreadyExists` si `dir` existe y no está vacío. Si un paso falla (p. ej.
+    /// git no tiene identidad para el commit) no deja nada a medias.
+    fn init_repo(&self, dir: &Path) -> PortResult<()>;
     fn repo_info(&self, root: &Path) -> PortResult<RepoInfo>;
     /// Locales y remotas, con ahead/behind respecto a su upstream.
     fn list_branches(&self, root: &Path) -> PortResult<Vec<Branch>>;

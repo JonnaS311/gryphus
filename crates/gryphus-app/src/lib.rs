@@ -10,9 +10,11 @@
 #![forbid(unsafe_code)]
 
 mod activity;
+mod create;
 mod error;
 mod session;
 mod watch;
 
+pub use create::{create_project, project_dir_name, PROJECT_NAME_MAX};
 pub use error::{AppError, AppResult};
-pub use session::{GitOverview, Ports, ProjectSession, WorktreeChoice};
+pub use session::{GitOverview, Ports, ProjectSession, WorktreeChoice, AGENT_STOP_TIMEOUT};

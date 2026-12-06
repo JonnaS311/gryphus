@@ -7,7 +7,10 @@
 
 mod app;
 mod bridge;
+mod diff_tree;
 mod dnd;
+mod find;
+mod fuzzy;
 mod icons;
 mod ipc;
 mod layout;

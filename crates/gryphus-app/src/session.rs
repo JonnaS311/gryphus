@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gryphus_core::ports::{
     AgentChunk, AgentExit, AgentRuntimePort, Branch, ChunkSink, Diff, DiffBase, DirEntry,
@@ -41,6 +41,14 @@ pub enum WorktreeChoice {
     },
     Existing(WorktreeId),
 }
+
+/// Lo que se espera, como mucho, a que terminen los agentes de una feature que se
+/// elimina. El runtime real tarda unos segundos: da un margen para salir (SIGHUP),
+/// fuerza y deja drenar la salida de la PTY (`gryphus-agents`).
+pub const AGENT_STOP_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Cada cuánto se mira si ya terminaron.
+const AGENT_STOP_POLL: Duration = Duration::from_millis(20);
 
 /// Resumen git para la barra de estado y el panel izquierdo.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -205,13 +213,26 @@ impl ProjectSession {
         }
     }
 
-    /// Elimina la feature. Con `remove_worktrees` borra también sus worktrees en git
-    /// (nunca el principal); `force` permite borrarlos con cambios sin commit.
+    /// Elimina la feature y cierra sus consolas: detiene sus agentes activos y espera
+    /// a que terminen ([`AGENT_STOP_TIMEOUT`]). Con `remove_worktrees` borra también
+    /// sus worktrees en git (nunca el principal); `force` permite borrarlos con
+    /// cambios sin commit.
     pub fn delete_feature(
         &self,
         feature: FeatureId,
         remove_worktrees: bool,
         force: bool,
+    ) -> AppResult<()> {
+        self.delete_feature_within(feature, remove_worktrees, force, AGENT_STOP_TIMEOUT)
+    }
+
+    /// [`Self::delete_feature`] esperando a los agentes como mucho `stop_timeout`.
+    fn delete_feature_within(
+        &self,
+        feature: FeatureId,
+        remove_worktrees: bool,
+        force: bool,
+        stop_timeout: Duration,
     ) -> AppResult<()> {
         let inner = &self.inner;
         // Valida antes de tocar git: un worktree borrado a mano no es un error.
@@ -224,9 +245,8 @@ impl ProjectSession {
         }
         let (owned, to_remove): (Vec<WorktreeId>, Vec<(WorktreeId, PathBuf)>) = {
             let p = lock(&inner.project);
-            let mut probe = p.clone();
-            let removed = probe.delete_feature(feature)?;
-            let worktrees: Vec<_> = removed
+            let worktrees: Vec<_> = p
+                .feature(feature)?
                 .worktrees()
                 .iter()
                 .filter_map(|id| p.worktree(*id).ok())
@@ -241,20 +261,24 @@ impl ProjectSession {
                     .collect(),
             )
         };
-        if remove_worktrees {
-            // Sin `force`, comprueba TODOS antes de borrar ninguno: si el segundo
-            // tenía cambios, el primero ya estaba borrado y la feature quedaba a medias.
-            if !force {
-                for (_, path) in &to_remove {
-                    if !inner.ports.git.status(path)?.is_empty() {
-                        return Err(PortError::new(
-                            PortErrorKind::Conflict,
-                            format!("{} contains modified or untracked files", path.display()),
-                        )
-                        .into());
-                    }
+        // Sin `force`, comprueba TODOS antes de borrar ninguno: si el segundo tenía
+        // cambios, el primero ya estaba borrado y la feature quedaba a medias.
+        if remove_worktrees && !force {
+            for (_, path) in &to_remove {
+                if !inner.ports.git.status(path)?.is_empty() {
+                    return Err(PortError::new(
+                        PortErrorKind::Conflict,
+                        format!("{} contains modified or untracked files", path.display()),
+                    )
+                    .into());
                 }
             }
+        }
+        // Sus consolas se cierran con ella (antes había que detenerlas una a una).
+        // Tras las comprobaciones: si la eliminación no sigue, los agentes tampoco
+        // se detienen; y antes de borrar los worktrees, donde trabajan.
+        inner.stop_feature_agents(feature, stop_timeout)?;
+        if remove_worktrees {
             for (_, path) in &to_remove {
                 inner.ports.git.remove_worktree(&inner.root, path, force)?;
             }
@@ -372,6 +396,12 @@ impl ProjectSession {
     pub fn list_dir(&self, worktree: WorktreeId, dir: &str) -> AppResult<Vec<DirEntry>> {
         let root = self.inner.worktree_path(worktree)?;
         Ok(self.inner.ports.fs.list_dir(&root, &RelPath::parse(dir)?)?)
+    }
+
+    /// Archivos del worktree en todos los niveles (sin lo ignorado), como mucho `limit`.
+    pub fn list_files(&self, worktree: WorktreeId, limit: usize) -> AppResult<Vec<RelPath>> {
+        let root = self.inner.worktree_path(worktree)?;
+        Ok(self.inner.ports.fs.list_files(&root, limit)?)
     }
 
     pub fn read_file(&self, worktree: WorktreeId, file: &str) -> AppResult<FileContent> {
@@ -834,6 +864,43 @@ impl Inner {
         }
     }
 
+    /// Detiene los agentes activos de `feature` y espera, como mucho `timeout`, a que
+    /// sus procesos avisen de que terminaron (el runtime lo hace desde otro hilo).
+    /// Si alguno sigue activo después, `AgentsStillRunning`.
+    fn stop_feature_agents(&self, feature: FeatureId, timeout: Duration) -> AppResult<()> {
+        let active: Vec<AgentId> = lock(&self.project)
+            .agents_of(feature)
+            .filter(|a| a.status().is_active())
+            .map(|a| a.id())
+            .collect();
+        for &agent in &active {
+            match self.ports.agents.kill(agent) {
+                Ok(()) => {}
+                // Sin proceso en esta sesión: no hay salida que esperar.
+                Err(e) if e.kind == PortErrorKind::NotFound => {
+                    self.set_status(agent, AgentExit::Code(None).into());
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        let deadline = Instant::now() + timeout;
+        loop {
+            let running = {
+                let p = lock(&self.project);
+                active
+                    .iter()
+                    .any(|&a| p.agent(a).is_ok_and(|a| a.status().is_active()))
+            };
+            if !running {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err(DomainError::AgentsStillRunning(feature).into());
+            }
+            std::thread::sleep(AGENT_STOP_POLL);
+        }
+    }
+
     fn set_status(&self, agent: AgentId, status: AgentStatus) {
         if !status.is_active() {
             self.unmonitor(agent);
@@ -932,6 +999,50 @@ fn spawn_idle_ticker(session: Weak<Inner>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gryphus_testkit::{FakeAgentRuntime, FakeFs, FakeGit, FakeStore, RecordingEventSink};
+
+    fn session_with(agents: &FakeAgentRuntime) -> ProjectSession {
+        let git = FakeGit::new("/repo");
+        git.write_file(Path::new("/repo"), "README.md", "hola\n");
+        git.commit_all(Path::new("/repo"), "init");
+        let ports = Ports {
+            git: Arc::new(git),
+            agents: Arc::new(agents.clone()),
+            fs: Arc::new(FakeFs::new("/repo")),
+            store: Arc::new(FakeStore::default()),
+            events: Arc::new(RecordingEventSink::default()),
+        };
+        ProjectSession::open(Path::new("/repo"), ports).unwrap()
+    }
+
+    /// Un agente que no termina a tiempo deja la feature (y su worktree) como
+    /// estaban; cuando por fin termina, se puede eliminar.
+    #[test]
+    fn agents_that_do_not_exit_in_time_keep_the_feature() {
+        let agents = FakeAgentRuntime::new();
+        let s = session_with(&agents);
+        let f = s
+            .create_feature("lento", WorktreeChoice::New { base: None })
+            .unwrap();
+        let wt = s.project().feature(f).unwrap().worktrees()[0];
+        let agent = s.spawn_agent(f, wt, ProviderId::Codex).unwrap();
+        agents.defer_kill_exit(true);
+        let short = Duration::from_millis(60);
+
+        let started = Instant::now();
+        let err = s.delete_feature_within(f, true, false, short).unwrap_err();
+        assert!(started.elapsed() >= short, "esperó el plazo");
+        assert_eq!(err.code(), "AGENTS_STILL_RUNNING");
+        assert_eq!(agents.kills(), [agent]);
+        assert!(s.project().feature(f).is_ok(), "la feature sigue");
+        assert!(s.project().worktree(wt).is_ok(), "y su worktree");
+        assert!(s.project().agent(agent).unwrap().status().is_active());
+
+        agents.finish(agent, AgentExit::Code(None));
+        s.delete_feature_within(f, true, false, short).unwrap();
+        assert!(s.project().features().is_empty());
+        assert_eq!(agents.kills(), [agent], "ya no había nada que detener");
+    }
 
     #[test]
     fn copy_names_avoid_collisions() {

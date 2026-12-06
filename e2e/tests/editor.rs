@@ -23,8 +23,9 @@ fn tab(path: &str) -> String {
     format!(r#".editor-tab[data-path="{path}"]"#)
 }
 
-/// El panel izquierdo del diff lista los archivos cambiados; un clic salta a los
-/// cambios de ese archivo (y lo despliega si estaba colapsado).
+/// El panel izquierdo del diff lista los archivos cambiados en un árbol de carpetas
+/// (como GitHub); un clic salta a los cambios de ese archivo (y lo despliega si
+/// estaba colapsado) y un clic en una carpeta la contrae.
 #[tokio::test(flavor = "multi_thread")]
 async fn diff_file_list_jumps_to_the_file() {
     e2e!();
@@ -43,7 +44,7 @@ async fn diff_file_list_jumps_to_the_file() {
     app.open_project(&fx.root()).await;
     app.click("#tab-diff").await;
 
-    // Un elemento por archivo, con nombre, carpeta y contadores.
+    // Un elemento por archivo, con nombre y contadores, bajo su carpeta.
     app.wait_css(&diff_item("src/f29.txt")).await;
     let items = app
         .script(
@@ -53,9 +54,26 @@ async fn diff_file_list_jumps_to_the_file() {
         .await;
     assert_eq!(items, json!(31), "30 archivos nuevos + README.md");
     app.wait_text(&diff_item("src/f15.txt"), "f15.txt").await;
-    app.wait_text(&diff_item("src/f15.txt"), "src").await;
     app.wait_text(&diff_item("src/f15.txt"), "+60").await;
     app.wait_text(&diff_item("README.md"), "+1").await;
+    // Las carpetas van antes que los archivos sueltos y el diff sigue ese orden.
+    let order = app
+        .script(
+            "return [...document.querySelectorAll('.diff-files > *')]
+                 .map(e => e.dataset.dir ?? e.dataset.path);",
+            vec![],
+        )
+        .await;
+    assert_eq!(order[0], json!("src"));
+    assert_eq!(order[1], json!("src/f00.txt"));
+    assert_eq!(order[31], json!("README.md"));
+    let first = app
+        .script(
+            "return document.querySelector('.diff-file').dataset.path;",
+            vec![],
+        )
+        .await;
+    assert_eq!(first, json!("src/f00.txt"));
 
     // Clic → el bloque del archivo queda arriba del área desplazable.
     let at_top = |path: &str| {
@@ -95,6 +113,30 @@ async fn diff_file_list_jumps_to_the_file() {
     wait_for("f20 arriba del diff", || at_top("src/f20.txt")).await;
     app.wait_gone(&format!("{}.selected", diff_item("src/f15.txt")))
         .await;
+
+    // El botón de copiar de la cabecera copia la ruta relativa y no pliega el archivo.
+    app.record_clipboard().await;
+    let header = r#".diff-file[data-path="src/f00.txt"]"#;
+    let copy = format!("{header} .diff-copy");
+    app.click(&copy).await;
+    let copied = app.wait_copied().await;
+    let expected = if cfg!(windows) {
+        r"src\f00.txt"
+    } else {
+        "src/f00.txt"
+    };
+    assert_eq!(copied, expected);
+    app.wait_css(&format!("{copy}.copied")).await;
+    app.wait_css(&format!("{header}[open]")).await;
+    app.wait_gone(&format!("{copy}.copied")).await;
+
+    // Contraer la carpeta oculta sus archivos; abrirla de nuevo los muestra.
+    let src = r#".diff-tree-dir[data-dir="src"]"#;
+    app.click(src).await;
+    app.wait_gone(&diff_item("src/f15.txt")).await;
+    app.wait_css(&diff_item("README.md")).await;
+    app.click(src).await;
+    app.wait_css(&diff_item("src/f15.txt")).await;
 
     app.quit().await;
 }

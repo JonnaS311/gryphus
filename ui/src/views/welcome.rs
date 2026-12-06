@@ -1,4 +1,4 @@
-//! Pantalla de bienvenida: abrir un repositorio en esta ventana.
+//! Pantalla de bienvenida: abrir un repositorio en esta ventana o crear uno nuevo.
 
 use leptos::prelude::*;
 
@@ -13,9 +13,14 @@ pub fn Welcome() -> impl IntoView {
         <div class="welcome">
             <h1>"Gryphus"</h1>
             <p class="muted">"Una ventana por proyecto. Abre un repositorio git para empezar."</p>
-            <button id="pick-folder" class="primary" on:click=move |_| store.pick_and_open()>
-                "Abrir carpeta…"
-            </button>
+            <div class="row">
+                <button id="pick-folder" class="primary" on:click=move |_| store.pick_and_open()>
+                    "Abrir carpeta…"
+                </button>
+                <button id="welcome-new" on:click=move |_| store.new_project_open.set(true)>
+                    "Nuevo proyecto…"
+                </button>
+            </div>
             <form
                 class="row"
                 on:submit=move |ev: leptos::ev::SubmitEvent| {

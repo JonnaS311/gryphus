@@ -350,33 +350,148 @@ fn feature_can_use_an_existing_worktree() {
     assert_eq!(s.project().feature(f).unwrap().worktrees(), [wt]);
 }
 
+/// Eliminar una feature cierra sus consolas: detiene sus agentes activos (y solo
+/// los suyos) antes de borrar su worktree; los ya detenidos se quitan sin más.
 #[test]
-fn delete_feature_requires_stopped_agents_and_removes_its_worktree() {
+fn delete_feature_stops_its_agents_and_removes_its_worktree() {
+    let w = World::new();
+    let s = w.open();
+    let (f, wt) = new_feature(&s, "login");
+    let (other, other_wt) = new_feature(&s, "pagos");
+    let first = s.spawn_agent(f, wt, ProviderId::Codex).unwrap();
+    let second = s.spawn_agent(f, wt, ProviderId::Claude).unwrap();
+    let stopped = s.spawn_agent(f, wt, ProviderId::Codex).unwrap();
+    s.stop_agent(stopped).unwrap();
+    let elsewhere = s.spawn_agent(other, other_wt, ProviderId::Codex).unwrap();
+
+    s.delete_feature(f, true, false).unwrap();
+
+    assert_eq!(
+        w.agents.kills(),
+        [stopped, first, second],
+        "uno a mano y luego los dos activos de la feature"
+    );
+    assert!(!w.agents.is_alive(first) && !w.agents.is_alive(second));
+    assert!(w.agents.is_alive(elsewhere), "la otra feature no se toca");
+    let events = w.events.events();
+    for agent in [first, second] {
+        assert!(events.contains(&DomainEvent::AgentStatusChanged {
+            agent,
+            status: AgentStatus::Exited { code: None },
+        }));
+    }
+    assert!(events.contains(&DomainEvent::FeatureRemoved(f)));
+
+    let p = s.project();
+    assert_eq!(p.features().len(), 1);
+    assert_eq!(
+        p.agents().iter().map(|a| a.id()).collect::<Vec<_>>(),
+        [elsewhere],
+        "sus agentes salen de la lista"
+    );
+    assert_eq!(*p.agent(elsewhere).unwrap().status(), AgentStatus::Running);
+    assert_eq!(w.git.list_worktrees(Path::new(ROOT)).unwrap().len(), 2);
+    assert!(p.worktree(wt).is_err(), "el registro olvida el worktree");
+    assert!(
+        w.saved().agents().iter().all(|a| a.id() == elsewhere),
+        "y se guarda"
+    );
+}
+
+/// El runtime real avisa de la salida desde otro hilo, un rato después de `kill`:
+/// la feature no se borra hasta que sus agentes terminaron.
+#[test]
+fn delete_feature_waits_until_its_agents_exit() {
     let w = World::new();
     let s = w.open();
     let (f, wt) = new_feature(&s, "login");
     let agent = s.spawn_agent(f, wt, ProviderId::Codex).unwrap();
+    w.agents.defer_kill_exit(true);
 
-    assert_eq!(
-        code(s.delete_feature(f, true, false)),
-        "AGENTS_STILL_RUNNING"
-    );
-    assert_eq!(
-        w.git.list_worktrees(Path::new(ROOT)).unwrap().len(),
-        2,
-        "git intacto"
-    );
+    let runtime = w.agents.clone();
+    let exit = std::thread::spawn(move || {
+        assert!(
+            wait_until(std::time::Duration::from_secs(5), || runtime
+                .kills()
+                .contains(&agent)),
+            "se pidió terminar"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(runtime.is_alive(agent), "aún no terminó");
+        runtime.finish(agent, AgentExit::Code(None));
+    });
+    s.delete_feature(f, false, false).unwrap();
+    exit.join().unwrap();
 
-    s.stop_agent(agent).unwrap();
-    s.delete_feature(f, true, false).unwrap();
+    assert!(!w.agents.is_alive(agent));
     assert!(s.project().features().is_empty());
-    assert_eq!(w.git.list_worktrees(Path::new(ROOT)).unwrap().len(), 1);
-    assert_eq!(
-        s.project().worktrees().len(),
-        1,
-        "el registro olvida el worktree"
+    assert!(s.project().agents().is_empty());
+    assert!(
+        s.project().worktree(wt).is_ok(),
+        "sin remove_worktrees el worktree se conserva"
     );
-    assert!(w.events.events().contains(&DomainEvent::FeatureRemoved(f)));
+}
+
+/// Si se cancela por cambios sin commit, las consolas siguen abiertas; con `force`
+/// se cierran y se borra todo.
+#[test]
+fn dirty_worktree_conflict_leaves_the_agents_running() {
+    let w = World::new();
+    let s = w.open();
+    let (f, wt) = new_feature(&s, "login");
+    let agent = s.spawn_agent(f, wt, ProviderId::Codex).unwrap();
+    let path = s.project().worktree(wt).unwrap().path().to_path_buf();
+    w.git.write_file(&path, "sucio.txt", "x");
+
+    assert_eq!(code(s.delete_feature(f, true, false)), "CONFLICT");
+    assert!(w.agents.kills().is_empty(), "no se detuvo nada");
+    assert!(w.agents.is_alive(agent));
+    assert_eq!(
+        *s.project().agent(agent).unwrap().status(),
+        AgentStatus::Running
+    );
+
+    s.delete_feature(f, true, true).unwrap();
+    assert_eq!(w.agents.kills(), [agent]);
+    assert!(s.project().features().is_empty());
+}
+
+/// Un agente "activo" sin proceso en esta sesión no impide eliminar la feature: se
+/// da por terminado.
+#[test]
+fn agent_without_a_process_does_not_block_deleting_its_feature() {
+    let w = World::new();
+    let s = w.open();
+    let (f, wt) = new_feature(&s, "login");
+    let agent = s.spawn_agent(f, wt, ProviderId::Codex).unwrap();
+    w.agents
+        .fail_next(PortError::new(PortErrorKind::NotFound, "sin proceso"));
+
+    s.delete_feature(f, false, false).unwrap();
+    assert!(s.project().features().is_empty());
+    assert!(w
+        .events
+        .events()
+        .contains(&DomainEvent::AgentStatusChanged {
+            agent,
+            status: AgentStatus::Exited { code: None },
+        }));
+}
+
+/// Si no se puede detener un agente, no se borra nada.
+#[test]
+fn failing_to_stop_an_agent_keeps_the_feature() {
+    let w = World::new();
+    let s = w.open();
+    let (f, wt) = new_feature(&s, "login");
+    let agent = s.spawn_agent(f, wt, ProviderId::Codex).unwrap();
+    w.agents
+        .fail_next(PortError::new(PortErrorKind::Io, "no se pudo terminar"));
+
+    assert_eq!(code(s.delete_feature(f, true, false)), "IO");
+    assert!(w.agents.is_alive(agent));
+    assert_eq!(s.project().features().len(), 1);
+    assert_eq!(w.git.list_worktrees(Path::new(ROOT)).unwrap().len(), 2);
 }
 
 #[test]
@@ -795,6 +910,16 @@ fn file_operations_use_the_worktree_root() {
         .collect();
     assert_eq!(names, ["src"]);
     assert_eq!(code(s.read_file(main, "../fuera")), "INVALID_PATH");
+
+    s.write_file(main, "src/b/c.rs", b"").unwrap();
+    s.write_file(main, "README.md", b"").unwrap();
+    let files: Vec<String> = s
+        .list_files(main, 10)
+        .unwrap()
+        .into_iter()
+        .map(String::from)
+        .collect();
+    assert_eq!(files, ["README.md", "src/a.rs", "src/b/c.rs"]);
 }
 
 #[test]
@@ -1047,6 +1172,7 @@ fn unknown_ids_are_reported() {
     let s = w.open();
     let ghost_wt = WorktreeId::from_raw(999);
     assert_eq!(code(s.list_dir(ghost_wt, "")), "WORKTREE_NOT_FOUND");
+    assert_eq!(code(s.list_files(ghost_wt, 10)), "WORKTREE_NOT_FOUND");
     assert_eq!(
         code(s.stop_agent(gryphus_core::AgentId::from_raw(999))),
         "AGENT_NOT_FOUND"

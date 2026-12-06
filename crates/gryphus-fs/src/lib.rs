@@ -281,6 +281,55 @@ impl FsPort for LocalFs {
     fn watch(&self, root: &Path, sink: Arc<dyn FsChangeSink>) -> PortResult<Subscription> {
         watch::start(root, self.debounce, sink)
     }
+
+    /// Una sola pasada con `ignore` (las mismas reglas que `list_dir`), sin entrar
+    /// en lo ignorado: recorrer con `list_dir` leería los `.gitignore` en cada carpeta.
+    fn list_files(&self, root: &Path, limit: usize) -> PortResult<Vec<RelPath>> {
+        let meta = fs::metadata(root).map_err(|e| io_err(e, root))?;
+        if !meta.is_dir() {
+            return Err(PortError::new(
+                PortErrorKind::InvalidInput,
+                format!("{} no es un directorio", root.display()),
+            ));
+        }
+        let walker = ignore::WalkBuilder::new(root)
+            .hidden(false)
+            .parents(true)
+            .ignore(false)
+            .git_ignore(true)
+            .git_exclude(true)
+            .git_global(false)
+            .require_git(false)
+            .follow_links(false)
+            .filter_entry(|e| e.file_name() != ".git")
+            .build();
+        let mut files = Vec::new();
+        for entry in walker.filter_map(Result::ok) {
+            let Some(kind) = entry.file_type() else {
+                continue;
+            };
+            // Symlinks: solo los que apuntan a un archivo (abrirlos sigue el enlace).
+            let is_file = kind.is_file() || (kind.is_symlink() && entry.path().is_file());
+            if !is_file || entry.file_name().to_string_lossy().contains(TMP_MARKER) {
+                continue;
+            }
+            let Some(rel) = entry.path().strip_prefix(root).ok().and_then(rel_from_path) else {
+                continue;
+            };
+            if files.len() == limit {
+                break;
+            }
+            files.push(rel);
+        }
+        files.sort();
+        Ok(files)
+    }
+}
+
+/// `RelPath` de una ruta relativa del sistema (`None` si no es UTF-8 o no es válida).
+fn rel_from_path(rel: &Path) -> Option<RelPath> {
+    let parts: Option<Vec<&str>> = rel.components().map(|c| c.as_os_str().to_str()).collect();
+    RelPath::parse(&parts?.join("/")).ok()
 }
 
 fn root_err() -> PortError {
