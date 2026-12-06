@@ -34,7 +34,7 @@ const MODIFIERS: [char; 4] = ['\u{E008}', '\u{E009}', '\u{E00A}', '\u{E03D}'];
 /// el segundo lo suelta. Los dos drivers lo cumplen, pero WebKitWebDriver
 /// (Linux) no entiende `RELEASE`: lo manda como una tecla "Unidentified" y Ctrl
 /// sigue pulsado, así que `{CTRL}a{RELEASE}xy` hacía Ctrl+X y
-/// `{CTRL}{END}{RELEASE}z` hacía Ctrl+Z (ver `e2e/tests/probe.rs`). Al final de
+/// `{CTRL}{END}{RELEASE}z` hacía Ctrl+Z (medido en CI, issue #6). Al final de
 /// cada llamada ambos sueltan lo que quede pulsado.
 pub fn release_by_toggling(keys: &str) -> String {
     let mut held: Vec<char> = Vec::new();
