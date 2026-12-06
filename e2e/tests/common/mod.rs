@@ -250,11 +250,19 @@ impl App {
         .await;
     }
 
+    /// Texto del primer elemento que cumple `css` (vacío si no existe). Se lee el
+    /// `textContent` del DOM, no el texto "renderizado" de WebDriver: WebKitGTK
+    /// devuelve vacío en elementos recortados (`overflow: hidden`, elipsis), como
+    /// el estado o el nombre de un agente.
     pub async fn text(&self, css: &str) -> String {
-        match self.client.find(Locator::Css(css)).await {
-            Ok(el) => el.text().await.unwrap_or_default(),
-            Err(_) => String::new(),
-        }
+        self.script(
+            "const e = document.querySelector(arguments[0]); return e ? e.textContent : '';",
+            vec![json!(css)],
+        )
+        .await
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
     }
 
     pub async fn wait_text(&self, css: &str, needle: &str) {
@@ -489,6 +497,22 @@ impl App {
             .send_keys(keys)
             .await
             .unwrap();
+    }
+
+    /// Escribe `text` al final del documento del editor, como el usuario: clic,
+    /// Ctrl+Fin (tecla real) y el texto insertado en el área editable con
+    /// `insertText`, que CodeMirror recibe como entrada del DOM. Con `send_keys`
+    /// WebKitGTK entrega los atajos pero no el texto a un `contenteditable`.
+    pub async fn append_in_editor(&self, text: &str) {
+        self.click(".cm-content").await;
+        self.type_active(&format!("{CTRL}{END}{RELEASE}")).await;
+        self.script(
+            "const c = document.querySelector('.cm-content');
+             c.focus();
+             return document.execCommand('insertText', false, arguments[0]);",
+            vec![json!(text)],
+        )
+        .await;
     }
 
     /// Como `wait_text`, pero con el `textContent` del DOM. El texto "renderizado"

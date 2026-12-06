@@ -342,8 +342,7 @@ async fn editor_tabs_switch_and_close_with_save_prompt() {
     // Editar a.txt → la pestaña queda marcada; cambiar de pestaña y volver conserva el texto.
     app.click(&tab("a.txt")).await;
     app.wait_text(".cm-content", "alpha").await;
-    app.click(".cm-content").await;
-    app.type_active(&format!("{CTRL}{END}{RELEASE} uno")).await;
+    app.append_in_editor(" uno").await;
     app.wait_css(&format!("{}.dirty", tab("a.txt"))).await;
     app.click(&tab("b.txt")).await;
     app.wait_text(".cm-content", "beta").await;
@@ -397,8 +396,7 @@ async fn editor_tabs_switch_and_close_with_save_prompt() {
     app.wait_css(&format!("{}.active", tab("a.txt"))).await;
     app.wait_text(".cm-content", "alpha").await;
     assert!(!app.text(".cm-content").await.contains("uno"));
-    app.click(".cm-content").await;
-    app.type_active(&format!("{CTRL}{END}{RELEASE} dos")).await;
+    app.append_in_editor(" dos").await;
     app.wait_css(&format!("{}.dirty", tab("a.txt"))).await;
     app.click(&format!("{} .editor-tab-close", tab("a.txt")))
         .await;
