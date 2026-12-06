@@ -103,6 +103,11 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       GRYPHUS_E2E: "1"
+      # Sin sesión de escritorio, GTK esperaba ~30 s por el portal de ajustes y el
+      # bus de accesibilidad antes de abrir la ventana (arranque de 32 s en perf).
+      GTK_USE_PORTAL: "0"
+      NO_AT_BRIDGE: "1"
+      GRYPHUS_STARTUP_LOG: ${{ github.workspace }}/target/e2e-logs/startup.log
     steps:
       - uses: actions/checkout@v7
 
@@ -123,7 +128,7 @@ jobs:
           tool: trunk,tauri-driver
 
       - name: E2E (${{ matrix.suite }})
-        run: xvfb-run -a -s "-screen 0 1600x1000x24" cargo test -p gryphus-e2e --test ${{ matrix.suite }} --no-fail-fast -- --nocapture
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1000x24" cargo test -p gryphus-e2e --test ${{ matrix.suite }} --no-fail-fast -- --nocapture
 
       - name: Capturas y logs del driver
         if: always()

@@ -74,8 +74,9 @@ async fn switching_agents_restores_the_screen() {
     let first = launch_agent(&app, "cambios").await;
     app.wait_terminal("fake-agent ready").await;
     app.click(".terminal").await;
-    app.type_active(&format!("PANTALLA-UNO{ENTER}")).await;
-    app.wait_terminal("echo: PANTALLA-UNO").await;
+    // En minúsculas: WebKitWebDriver (Linux) no escribía bien las mayúsculas.
+    app.type_active(&format!("pantalla-uno{ENTER}")).await;
+    app.wait_terminal("echo: pantalla-uno").await;
     app.type_active(&format!("::spin 300{ENTER}")).await;
     app.wait_terminal("spin done").await;
 
@@ -83,7 +84,7 @@ async fn switching_agents_restores_the_screen() {
     let second = launch_agent(&app, "cambios").await;
     wait_for("la terminal del segundo agente", || async {
         let text = app.terminal_text().await;
-        text.contains("fake-agent ready") && !text.contains("PANTALLA-UNO")
+        text.contains("fake-agent ready") && !text.contains("pantalla-uno")
     })
     .await;
 
@@ -102,7 +103,7 @@ async fn switching_agents_restores_the_screen() {
         .await;
     let scrollback = scrollback.as_str().unwrap_or_default();
     assert!(
-        scrollback.contains("spin done") && !scrollback.contains("PANTALLA-UNO"),
+        scrollback.contains("spin done") && !scrollback.contains("pantalla-uno"),
         "scrollback truncado: {scrollback:?}"
     );
 
@@ -110,14 +111,14 @@ async fn switching_agents_restores_the_screen() {
     for _ in 0..3 {
         app.click(&agent(&first)).await;
         app.wait_css(&format!("{}.selected", agent(&first))).await;
-        app.wait_terminal("echo: PANTALLA-UNO").await;
+        app.wait_terminal("echo: pantalla-uno").await;
         app.wait_terminal("spin done").await;
         app.screenshot("terminal-vuelta-al-agente").await;
 
         app.click(&agent(&second)).await;
         app.wait_css(&format!("{}.selected", agent(&second))).await;
         wait_for("la terminal del segundo agente", || async {
-            !app.terminal_text().await.contains("PANTALLA-UNO")
+            !app.terminal_text().await.contains("pantalla-uno")
         })
         .await;
     }
