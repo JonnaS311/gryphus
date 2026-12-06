@@ -3,11 +3,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gryphus_core::ports::{FsPort, PortErrorKind};
+use gryphus_core::ports::{FsPort, PortErrorKind, ThreadRole};
 use gryphus_core::RelPath;
 use gryphus_fs::LocalFs;
 use gryphus_testkit::contracts::assert_kind;
-use gryphus_testkit::{wait_until, CollectingFsSink};
+use gryphus_testkit::{wait_until, CollectingFsSink, RecordingThreadTuning};
 
 fn rel(s: &str) -> RelPath {
     RelPath::parse(s).unwrap()
@@ -318,6 +318,57 @@ fn watcher_reports_contents_of_new_directories() {
         wait_until(Duration::from_secs(3), || sink.contains("nuevo/sub/x.txt")),
         "{:?}",
         sink.paths()
+    );
+}
+
+/// FSEvents (macOS) ya reporta el contenido de un directorio nuevo: el recorrido
+/// que necesita inotify sobra y `gryphus-platform` lo desactiva ahí. Si esta
+/// prueba fallara, habría que volver a activarlo en macOS.
+#[cfg(target_os = "macos")]
+#[test]
+fn fsevents_reports_contents_of_new_directories_without_rescan() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let sink = Arc::new(CollectingFsSink::default());
+    let fs = LocalFs::new().with_new_dir_rescan(false);
+    let _sub = fs.watch(root, sink.clone()).unwrap();
+    // Como un `npm install`: muchos directorios con contenido escrito al instante.
+    for i in 0..20 {
+        std::fs::create_dir_all(root.join(format!("nuevo/{i}/sub"))).unwrap();
+        std::fs::write(root.join(format!("nuevo/{i}/sub/x.txt")), "x").unwrap();
+    }
+    assert!(
+        wait_until(Duration::from_secs(5), || (0..20)
+            .all(|i| sink.contains(&format!("nuevo/{i}/sub/x.txt")))),
+        "{:?}",
+        sink.paths()
+    );
+}
+
+#[test]
+fn new_dir_rescan_is_on_unless_disabled() {
+    assert!(
+        LocalFs::new().rescans_new_dirs(),
+        "lo seguro en cualquier SO"
+    );
+    assert!(LocalFs::with_limit(1).rescans_new_dirs());
+    assert!(!LocalFs::new().with_new_dir_rescan(false).rescans_new_dirs());
+}
+
+#[test]
+fn watcher_thread_declares_itself_background() {
+    let dir = tempfile::tempdir().unwrap();
+    let tuning = Arc::new(RecordingThreadTuning::default());
+    let fs = LocalFs::new().with_thread_tuning(tuning.clone());
+    let _sub = fs
+        .watch(dir.path(), Arc::new(CollectingFsSink::default()))
+        .unwrap();
+    assert!(wait_until(Duration::from_secs(3), || !tuning
+        .calls()
+        .is_empty()));
+    assert_eq!(
+        tuning.calls(),
+        [("gryphus-fs-watch".to_owned(), ThreadRole::Background)]
     );
 }
 

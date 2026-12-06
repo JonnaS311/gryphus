@@ -8,6 +8,10 @@
 //! - **waiter**: espera al proceso, deja drenar la salida, cierra la PTY y notifica
 //!   la salida exactamente una vez.
 //!
+//! Lector y flusher se declaran [`ThreadRole::Interactive`] (de ellos depende el
+//! eco de la terminal) y el waiter [`ThreadRole::Background`]; qué significa eso
+//! en cada SO lo decide el [`ThreadTuning`] inyectado (por defecto, nada).
+//!
 //! Ver docs/architecture/agents.md.
 #![forbid(unsafe_code)]
 
@@ -22,8 +26,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gryphus_core::ports::{
-    AgentChunk, AgentExit, AgentRuntimePort, ChunkSink, ExitCallback, PortError, PortErrorKind,
-    PortResult, SessionQuery, SpawnSpec, Subscription, TermSize,
+    AgentChunk, AgentExit, AgentRuntimePort, ChunkSink, DefaultThreads, ExitCallback, PortError,
+    PortErrorKind, PortResult, SessionQuery, SpawnSpec, Subscription, TermSize, ThreadRole,
+    ThreadTuning,
 };
 use gryphus_core::AgentId;
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
@@ -50,6 +55,7 @@ fn io_error(e: impl std::fmt::Display) -> PortError {
 #[derive(Clone)]
 pub struct PtyRuntime {
     inner: Arc<Inner>,
+    threads: Arc<dyn ThreadTuning>,
 }
 
 struct Inner {
@@ -100,7 +106,14 @@ impl PtyRuntime {
                 scrollback_limit: limit,
                 next_sub: AtomicU64::new(0),
             }),
+            threads: Arc::new(DefaultThreads),
         }
+    }
+
+    /// Ajuste de los hilos de cada agente según el SO (ver [`ThreadTuning`]).
+    pub fn with_thread_tuning(mut self, threads: Arc<dyn ThreadTuning>) -> Self {
+        self.threads = threads;
+        self
     }
 
     fn get(&self, agent: AgentId) -> PortResult<Arc<AgentProc>> {
@@ -317,18 +330,28 @@ impl AgentRuntimePort for PtyRuntime {
         let limit = self.inner.scrollback_limit;
         let name = |what: &str| format!("gryphus-agent-{}-{what}", spec.agent.get());
         let r = proc.clone();
+        let tuning = self.threads.clone();
         thread::Builder::new()
             .name(name("reader"))
-            .spawn(move || reader_loop(r, reader))
+            .spawn(move || {
+                tuning.tune_current_thread(ThreadRole::Interactive);
+                reader_loop(r, reader)
+            })
             .map_err(io_error)?;
         let f = proc.clone();
+        let tuning = self.threads.clone();
         let flusher = thread::Builder::new()
             .name(name("flusher"))
-            .spawn(move || flusher_loop(f, limit))
+            .spawn(move || {
+                tuning.tune_current_thread(ThreadRole::Interactive);
+                flusher_loop(f, limit)
+            })
             .map_err(io_error)?;
+        let tuning = self.threads.clone();
         thread::Builder::new()
             .name(name("waiter"))
             .spawn(move || {
+                tuning.tune_current_thread(ThreadRole::Background);
                 let status = child.wait();
                 // Deja drenar la salida pendiente antes de cerrar la PTY
                 // (ConPTY no entrega EOF hasta que se cierra).

@@ -19,6 +19,7 @@ gryphus-git = { path = "crates/gryphus-git" }
 gryphus-agents = { path = "crates/gryphus-agents" }
 gryphus-fs = { path = "crates/gryphus-fs" }
 gryphus-store = { path = "crates/gryphus-store" }
+gryphus-platform = { path = "crates/gryphus-platform" }
 gryphus-testkit = { path = "crates/gryphus-testkit" }
 
 serde = { version = "1", features = ["derive"] }

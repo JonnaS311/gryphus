@@ -1,0 +1,15 @@
+[package]
+name = "gryphus-platform"
+description = "Estrategias de rendimiento por sistema operativo (macOS, Windows, Linux) que la composition root inyecta en los adaptadores."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gryphus-core = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

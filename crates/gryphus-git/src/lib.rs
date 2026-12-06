@@ -55,6 +55,11 @@ impl CliGit {
         }
     }
 
+    /// Programa que se ejecuta como `git`.
+    pub fn program(&self) -> &std::ffi::OsStr {
+        &self.program
+    }
+
     /// Variable de entorno extra para cada invocación (p. ej. aislar la config en pruebas).
     pub fn env(mut self, key: impl Into<OsString>, value: impl Into<OsString>) -> Self {
         self.env.push((key.into(), value.into()));

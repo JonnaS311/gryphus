@@ -23,5 +23,5 @@ pub use bin_path::fake_agent_bin;
 pub use contracts::{AgentHarness, FsHarness, GitHarness, StoreHarness};
 pub use fakes::{FakeAgentRuntime, FakeFs, FakeGit, FakeStore};
 pub use repo::TempRepo;
-pub use sinks::{CollectingChunkSink, CollectingFsSink, RecordingEventSink};
+pub use sinks::{CollectingChunkSink, CollectingFsSink, RecordingEventSink, RecordingThreadTuning};
 pub use wait::{strip_ansi, wait_until};
