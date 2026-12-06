@@ -99,6 +99,8 @@ macro_rules! fs_contract {
             hides_the_git_directory,
             marks_gitignored_entries,
             list_dir_errors,
+            list_files_walks_every_level_without_ignored_entries,
+            list_files_stops_at_the_limit,
             reads_text_binary_and_too_large,
             read_file_errors,
             write_file_round_trips_and_creates_parents,

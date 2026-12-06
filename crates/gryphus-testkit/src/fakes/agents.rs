@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use gryphus_core::ports::{
@@ -44,6 +44,11 @@ struct Inner {
     sessions: Mutex<Vec<(ProviderId, PathBuf, String)>>,
     next_sub: AtomicU64,
     fail: FailSwitch,
+    /// Agentes a los que se pidió terminar, en orden.
+    kills: Mutex<Vec<AgentId>>,
+    /// Con `true`, `kill` solo pide terminar: la salida llega cuando el test llama a
+    /// [`FakeAgentRuntime::finish`], como en el runtime real (avisa desde otro hilo).
+    defer_kill_exit: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -72,8 +77,20 @@ impl FakeAgentRuntime {
                 sessions: Mutex::new(Vec::new()),
                 next_sub: AtomicU64::new(0),
                 fail: FailSwitch::default(),
+                kills: Mutex::new(Vec::new()),
+                defer_kill_exit: AtomicBool::new(false),
             }),
         }
+    }
+
+    /// Con `true`, `kill` deja el proceso vivo hasta que se llame a `finish`.
+    pub fn defer_kill_exit(&self, defer: bool) {
+        self.inner.defer_kill_exit.store(defer, Ordering::SeqCst);
+    }
+
+    /// Agentes a los que se pidió terminar (`kill`), en orden.
+    pub fn kills(&self) -> Vec<AgentId> {
+        lock(&self.inner.kills).clone()
     }
 
     pub fn fail_next(&self, error: PortError) {
@@ -281,7 +298,10 @@ impl AgentRuntimePort for FakeAgentRuntime {
         if !lock(&self.inner.procs).contains_key(&agent) {
             return not_found(agent);
         }
-        self.finish(agent, AgentExit::Code(None));
+        lock(&self.inner.kills).push(agent);
+        if !self.inner.defer_kill_exit.load(Ordering::SeqCst) {
+            self.finish(agent, AgentExit::Code(None));
+        }
         Ok(())
     }
 

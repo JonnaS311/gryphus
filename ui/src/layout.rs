@@ -45,6 +45,54 @@ impl CenterView {
     }
 }
 
+/// Teclas de un `keydown` que importan para los atajos.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Keys {
+    pub key: String,
+    pub ctrl: bool,
+    pub meta: bool,
+    pub shift: bool,
+    pub alt: bool,
+}
+
+/// Atajos de búsqueda.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchKey {
+    /// Buscar en la vista con el foco (editor o diff): ⌘F / Ctrl+F.
+    InView,
+    /// Buscador de archivos del worktree: ⌘G / Ctrl+G.
+    Files,
+}
+
+impl SearchKey {
+    /// Con el modificador principal (⌘ en macOS, Ctrl en el resto) y, en macOS,
+    /// también con Ctrl. Sin Mayús ni Alt.
+    pub fn from_keys(k: &Keys, mac: bool) -> Option<Self> {
+        let modifier = if mac {
+            k.meta != k.ctrl
+        } else {
+            k.ctrl && !k.meta
+        };
+        if !modifier || k.shift || k.alt {
+            return None;
+        }
+        match k.key.as_str() {
+            "f" | "F" => Some(SearchKey::InView),
+            "g" | "G" => Some(SearchKey::Files),
+            _ => None,
+        }
+    }
+
+    pub fn label(self, mac: bool) -> &'static str {
+        match (self, mac) {
+            (SearchKey::InView, false) => "Ctrl+F",
+            (SearchKey::InView, true) => "⌘F",
+            (SearchKey::Files, false) => "Ctrl+G",
+            (SearchKey::Files, true) => "⌘G",
+        }
+    }
+}
+
 /// Una columna de la vista central: sus pestañas y la que se ve.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Column {
@@ -553,5 +601,42 @@ mod tests {
         assert!(CenterView::ALL
             .iter()
             .all(|v| v.shortcut(false).starts_with("Ctrl+")));
+    }
+
+    fn keys(key: &str, ctrl: bool, meta: bool) -> Keys {
+        Keys {
+            key: key.into(),
+            ctrl,
+            meta,
+            ..Keys::default()
+        }
+    }
+
+    #[test]
+    fn search_shortcuts_use_the_primary_modifier_and_ctrl_on_mac() {
+        use SearchKey::*;
+        let on = |k: &Keys, mac| SearchKey::from_keys(k, mac);
+        assert_eq!(on(&keys("f", true, false), false), Some(InView));
+        assert_eq!(on(&keys("G", true, false), false), Some(Files));
+        assert_eq!(on(&keys("f", false, true), false), None);
+        assert_eq!(on(&keys("f", false, true), true), Some(InView));
+        assert_eq!(on(&keys("g", true, false), true), Some(Files));
+        assert_eq!(on(&keys("f", true, true), true), None);
+        assert_eq!(on(&keys("f", false, false), true), None);
+        assert_eq!(on(&keys("x", true, false), false), None);
+        let shifted = Keys {
+            shift: true,
+            ..keys("f", true, false)
+        };
+        assert_eq!(on(&shifted, false), None);
+        let alt = Keys {
+            alt: true,
+            ..keys("g", false, true)
+        };
+        assert_eq!(on(&alt, true), None);
+        assert_eq!(InView.label(true), "⌘F");
+        assert_eq!(Files.label(false), "Ctrl+G");
+        assert_eq!(InView.label(false), "Ctrl+F");
+        assert_eq!(Files.label(true), "⌘G");
     }
 }

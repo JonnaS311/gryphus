@@ -38,6 +38,8 @@ struct State {
     commits: Vec<Commit>,
     branches: BTreeMap<BranchName, usize>,
     worktrees: Vec<Wt>,
+    /// Repos creados con `init_repo` (el fake solo modela el de `root`).
+    created: BTreeSet<PathBuf>,
 }
 
 pub struct FakeGit {
@@ -66,6 +68,7 @@ impl FakeGit {
                     is_main: true,
                     vanished: false,
                 }],
+                created: BTreeSet::new(),
             }),
             fail: FailSwitch::default(),
         }
@@ -204,6 +207,21 @@ impl State {
 }
 
 impl GitPort for FakeGit {
+    fn init_repo(&self, dir: &Path) -> PortResult<()> {
+        self.fail.check()?;
+        let mut s = lock(&self.state);
+        if dir == s.root
+            || s.worktrees.iter().any(|w| w.path == dir)
+            || !s.created.insert(dir.into())
+        {
+            return err(
+                PortErrorKind::AlreadyExists,
+                format!("{} ya existe y no está vacía", dir.display()),
+            );
+        }
+        Ok(())
+    }
+
     fn repo_info(&self, root: &Path) -> PortResult<RepoInfo> {
         self.fail.check()?;
         let s = lock(&self.state);

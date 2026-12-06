@@ -37,6 +37,7 @@ Los tipos viven en **`gryphus-ipc`** (solo `serde`) y los compilan tanto `src-ta
 |---|---|---|
 | `pick_folder` | — | `Option<String>` (diálogo nativo) |
 | `open_project` | `OpenProjectReq { path }` | `OpenProjectRes { other_window }` |
+| `create_project` | `CreateProjectReq { parent, name }` (`parent` absoluta; `name` es una carpeta nueva o vacía: `gryphus_app::project_dir_name`) | `OpenProjectRes` (crea la carpeta con `git init` y un commit inicial vacío y la abre como `open_project`) |
 | `get_project` | — | `Option<ProjectDto>` (`None` = pantalla de bienvenida) |
 | `close_project` | — | — (detiene los agentes, guarda y deja la ventana en la bienvenida; idempotente; olvida el último proyecto) |
 | `restore_last_project` | — | `bool` (al arrancar reabre en `main` el último proyecto abierto, guardado en `<data_dir>/last_project.txt`; una vez por proceso) |
@@ -50,11 +51,13 @@ Los tipos viven en **`gryphus-ipc`** (solo `serde`) y los compilan tanto `src-ta
 | `attach_agent` | `AgentReq` + `channel` | — (ver Channels) |
 | `detach_agent` | — | — |
 | `list_dir` / `read_file` | `PathReq { worktree, path }` | `Vec<DirEntryDto>` / `FileContentDto` |
+| `list_files` | `WorktreeReq { worktree }` | rutas de todos los archivos del worktree, sin `.git` ni lo ignorado por `.gitignore`, ordenadas (como mucho `LIST_FILES_LIMIT` = 50 000; buscador de archivos) |
 | `write_file` | `WriteFileReq { worktree, path, content }` | — |
 | `rename_path` | `RenamePathReq { worktree, path, new_name }` (`new_name` es un solo componente; nunca sobrescribe) | ruta nueva |
 | `move_path` | `MovePathReq { worktree, path, to_dir }` (mismo worktree y mismo nombre; nunca sobrescribe ni mete una carpeta en sí misma; en su propio directorio no hace nada) | ruta nueva |
 | `copy_path` | `CopyPathReq { from_worktree, from, to_worktree, to_dir }` (si el nombre existe usa `nombre copia.ext`) | ruta creada |
 | `reveal_path` | `PathReq` (muestra el elemento en Explorador / Finder / gestor de archivos vía D-Bus `FileManager1` o `xdg-open`; `""` abre la raíz) | `()` |
+| `open_url` | `OpenUrlReq { url }` (abre un enlace de la terminal en el navegador del sistema con `open` / `explorer` / `xdg-open`, sin shell; solo `http` y `https`, si no `INVALID_INPUT`) | `()` |
 | `import_paths` | `ImportPathsReq { worktree, sources, to_dir }` (`sources`: rutas absolutas de fuera, soltadas o pegadas desde el sistema; mismos nombres que `copy_path`) | rutas creadas |
 | `clipboard_files` | — | archivos del portapapeles del sistema (rutas absolutas; vacío si no hay) |
 | `clipboard_copy_path` | `PathReq` | `()` (pone el archivo en el portapapeles del sistema) |

@@ -16,6 +16,10 @@ use serde::{Deserialize, Serialize};
 pub mod cmd {
     pub const PICK_FOLDER: &str = "pick_folder";
     pub const OPEN_PROJECT: &str = "open_project";
+    /// Crea una carpeta con un repositorio git nuevo (commit inicial vacío) y la abre
+    /// como [`OPEN_PROJECT`]. Req: [`super::CreateProjectReq`]; devuelve
+    /// [`super::OpenProjectRes`].
+    pub const CREATE_PROJECT: &str = "create_project";
     pub const GET_PROJECT: &str = "get_project";
     /// Cierra el proyecto de la ventana (detiene sus agentes y guarda); la ventana vuelve a la bienvenida.
     pub const CLOSE_PROJECT: &str = "close_project";
@@ -34,6 +38,10 @@ pub mod cmd {
     pub const ATTACH_AGENT: &str = "attach_agent";
     pub const DETACH_AGENT: &str = "detach_agent";
     pub const LIST_DIR: &str = "list_dir";
+    /// Archivos del worktree en todos los niveles, sin lo ignorado por `.gitignore`
+    /// (buscador de archivos). Req: [`super::WorktreeReq`]; devuelve rutas relativas
+    /// ordenadas, como mucho [`super::LIST_FILES_LIMIT`].
+    pub const LIST_FILES: &str = "list_files";
     pub const READ_FILE: &str = "read_file";
     pub const WRITE_FILE: &str = "write_file";
     /// Devuelve la ruta nueva.
@@ -46,6 +54,9 @@ pub mod cmd {
     /// Muestra la ruta en el gestor de archivos del sistema (Explorador, Finder…).
     /// Req: [`super::PathReq`]; `""` abre la raíz del worktree.
     pub const REVEAL_PATH: &str = "reveal_path";
+    /// Abre un enlace web (p. ej. uno de la terminal de un agente) en el navegador
+    /// del sistema. Req: [`super::OpenUrlReq`]; solo `http` y `https`.
+    pub const OPEN_URL: &str = "open_url";
     /// Manda un archivo o carpeta a la papelera del sistema. Req: [`super::PathReq`];
     /// la raíz del worktree (`""`) no se puede eliminar.
     pub const DELETE_PATH: &str = "delete_path";
@@ -183,6 +194,17 @@ pub struct OpenProjectReq {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateProjectReq {
+    /// Carpeta (absoluta) donde se crea el proyecto.
+    pub parent: String,
+    /// Nombre de la carpeta nueva.
+    pub name: String,
+}
+
+/// Máximo de rutas que devuelve [`cmd::LIST_FILES`].
+pub const LIST_FILES_LIMIT: usize = 50_000;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenProjectRes {
     /// `true` si se abrió en otra ventana (o se enfocó una existente).
     pub other_window: bool,
@@ -231,6 +253,11 @@ pub struct AgentResizeReq {
     pub agent: u64,
     pub cols: u16,
     pub rows: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenUrlReq {
+    pub url: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -489,6 +516,7 @@ mod tests {
         let names = [
             cmd::PICK_FOLDER,
             cmd::OPEN_PROJECT,
+            cmd::CREATE_PROJECT,
             cmd::GET_PROJECT,
             cmd::CLOSE_PROJECT,
             cmd::RESTORE_LAST_PROJECT,
@@ -504,12 +532,14 @@ mod tests {
             cmd::ATTACH_AGENT,
             cmd::DETACH_AGENT,
             cmd::LIST_DIR,
+            cmd::LIST_FILES,
             cmd::READ_FILE,
             cmd::WRITE_FILE,
             cmd::RENAME_PATH,
             cmd::MOVE_PATH,
             cmd::COPY_PATH,
             cmd::REVEAL_PATH,
+            cmd::OPEN_URL,
             cmd::DELETE_PATH,
             cmd::IMPORT_PATHS,
             cmd::CLIPBOARD_FILES,

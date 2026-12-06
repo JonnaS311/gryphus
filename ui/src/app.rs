@@ -9,8 +9,8 @@ use leptos::task::spawn_local;
 use crate::bridge::prefs::viewport;
 use crate::bridge::tauri::listen;
 use crate::ipc;
-use crate::layout::{CenterView, Pane, Panes, Side};
-use crate::panels::{AgentsPanel, ContextMenuHost, Explorer, Navbar, StatusBar};
+use crate::layout::{CenterView, Pane, Panes, SearchKey, Side};
+use crate::panels::{AgentsPanel, ContextMenuHost, Explorer, FileFinder, Navbar, StatusBar};
 use crate::store::Store;
 use crate::views::{MainView, Welcome};
 
@@ -75,6 +75,23 @@ pub fn App() -> impl IntoView {
     let _focus = window_event_listener(leptos::ev::focus, move |_| store.window_focused());
 
     let _keys = window_event_listener(leptos::ev::keydown, move |ev| {
+        // Buscador de archivos: ⌘G / Ctrl+G (en la terminal, Ctrl+G es del agente).
+        if crate::bridge::dom::search_key(&ev) == Some(SearchKey::Files) {
+            if store.confirm.with_untracked(Option::is_some)
+                || (ev.ctrl_key() && crate::bridge::dom::from_terminal(&ev))
+            {
+                return;
+            }
+            ev.prevent_default();
+            let ready = store.project.with_untracked(Option::is_some)
+                && store.active_worktree.get_untracked().is_some()
+                && !store.settings_open.get_untracked()
+                && !store.new_project_open.get_untracked();
+            if ready {
+                store.finder_open.update(|open| *open = !*open);
+            }
+            return;
+        }
         if !crate::bridge::dom::primary_mod(&ev) {
             return;
         }
@@ -101,6 +118,9 @@ pub fn App() -> impl IntoView {
                         fallback=|| view! { <Welcome/> }
                     >
                         <Workspace/>
+                        <Show when=move || store.finder_open.get()>
+                            <FileFinder/>
+                        </Show>
                     </Show>
                 </Show>
             </main>

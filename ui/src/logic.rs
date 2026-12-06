@@ -34,6 +34,24 @@ pub fn agents_of(p: &ProjectDto, feature: u64) -> Vec<&AgentDto> {
     p.agents.iter().filter(|a| a.feature == feature).collect()
 }
 
+/// Agentes en marcha (consolas abiertas) de una feature.
+pub fn active_agents_of(p: &ProjectDto, feature: u64) -> usize {
+    p.agents
+        .iter()
+        .filter(|a| a.feature == feature && a.status.is_active())
+        .count()
+}
+
+/// Pregunta al eliminar una feature; avisa de las consolas que se cerrarán con ella.
+pub fn delete_feature_question(active_agents: usize) -> String {
+    let consoles = match active_agents {
+        0 => String::new(),
+        1 => " Se cerrará su consola abierta.".to_owned(),
+        n => format!(" Se cerrarán sus {n} consolas abiertas."),
+    };
+    format!("¿Eliminar esta feature?{consoles} Las branches se conservan en git.")
+}
+
 pub fn feature(p: &ProjectDto, id: u64) -> Option<&FeatureDto> {
     p.features.iter().find(|f| f.id == id)
 }
@@ -156,6 +174,93 @@ pub fn serialize_feature_colors(colors: &HashMap<u64, u16>) -> String {
     let mut lines: Vec<_> = colors.iter().map(|(id, h)| format!("{id}={h}\n")).collect();
     lines.sort();
     lines.concat()
+}
+
+/// Orden elegido a mano de las features (un id por línea). Ignora líneas inválidas
+/// y repetidas.
+pub fn parse_feature_order(text: &str) -> Vec<u64> {
+    let mut order = Vec::new();
+    for id in text.lines().filter_map(|l| l.trim().parse::<u64>().ok()) {
+        if !order.contains(&id) {
+            order.push(id);
+        }
+    }
+    order
+}
+
+pub fn serialize_feature_order(order: &[u64]) -> String {
+    order.iter().map(|id| format!("{id}\n")).collect()
+}
+
+/// Orden en que se muestran las features (`ids`, en el orden del backend): primero
+/// las del orden guardado que siguen existiendo y después las nuevas, en su orden.
+pub fn ordered_features(ids: &[u64], saved: &[u64]) -> Vec<u64> {
+    let mut order: Vec<u64> = saved
+        .iter()
+        .copied()
+        .filter(|id| ids.contains(id))
+        .collect();
+    order.extend(ids.iter().copied().filter(|id| !saved.contains(id)));
+    order
+}
+
+/// Mueve `id` justo antes de `before` (`None`: al final). Sin cambios si `id` no está.
+pub fn move_feature_before(order: &[u64], id: u64, before: Option<u64>) -> Vec<u64> {
+    if !order.contains(&id) || before == Some(id) {
+        return order.to_vec();
+    }
+    let mut out: Vec<u64> = order.iter().copied().filter(|f| *f != id).collect();
+    let at = before
+        .and_then(|b| out.iter().position(|f| *f == b))
+        .unwrap_or(out.len());
+    out.insert(at, id);
+    out
+}
+
+/// Sube (`delta` < 0) o baja (`delta` > 0) `id` en el orden, sin salirse de la lista.
+pub fn move_feature_by(order: &[u64], id: u64, delta: isize) -> Vec<u64> {
+    let Some(from) = order.iter().position(|f| *f == id) else {
+        return order.to_vec();
+    };
+    let to = (from as isize + delta).clamp(0, order.len() as isize - 1) as usize;
+    let mut out = order.to_vec();
+    let item = out.remove(from);
+    out.insert(to, item);
+    out
+}
+
+/// Carpeta que contiene `path` (absoluta, con `/` o `\`), para proponer dónde crear
+/// un proyecto nuevo junto al abierto. `None` si no tiene padre.
+pub fn parent_folder(path: &str) -> Option<&str> {
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    let cut = trimmed.rfind(['/', '\\'])?;
+    match &trimmed[..cut] {
+        // `/proyecto` → `/`; `C:\proyecto` → `C:\`.
+        "" => Some(&path[..1]),
+        p if p.ends_with(':') => Some(&trimmed[..=cut]),
+        p => Some(p),
+    }
+}
+
+/// Ruta que tendrá el proyecto `name` dentro de `parent`, con el separador de `parent`.
+pub fn child_path(parent: &str, name: &str) -> String {
+    let parent = parent.trim();
+    let sep = if parent.contains('\\') && !parent.contains('/') {
+        '\\'
+    } else {
+        '/'
+    };
+    let base = parent.trim_end_matches(['/', '\\']);
+    let base = if base.is_empty() || base.ends_with(':') {
+        parent
+    } else {
+        base
+    };
+    if base.ends_with(['/', '\\']) {
+        format!("{base}{}", name.trim())
+    } else {
+        format!("{base}{sep}{}", name.trim())
+    }
 }
 
 pub fn file_mark(statuses: &[FileStatusDto], path: &str) -> Option<FileStateDto> {
@@ -342,6 +447,45 @@ mod tests {
     }
 
     #[test]
+    fn active_agents_count_only_running_ones_of_the_feature() {
+        let mut p = project();
+        assert_eq!(active_agents_of(&p, 10), 1);
+        let agent = |id, feature, status| AgentDto {
+            id,
+            name: format!("a{id}"),
+            feature,
+            worktree: 2,
+            provider: "codex".into(),
+            status,
+        };
+        p.agents.extend([
+            agent(21, 10, AgentStatusDto::Starting),
+            agent(22, 10, AgentStatusDto::Exited { code: Some(0) }),
+            agent(23, 10, AgentStatusDto::Failed { reason: "x".into() }),
+            agent(24, 11, AgentStatusDto::Running),
+        ]);
+        assert_eq!(active_agents_of(&p, 10), 2, "Running y Starting");
+        assert_eq!(active_agents_of(&p, 11), 1);
+        assert_eq!(active_agents_of(&p, 99), 0);
+    }
+
+    #[test]
+    fn delete_question_mentions_the_consoles_that_will_close() {
+        assert_eq!(
+            delete_feature_question(0),
+            "¿Eliminar esta feature? Las branches se conservan en git."
+        );
+        assert_eq!(
+            delete_feature_question(1),
+            "¿Eliminar esta feature? Se cerrará su consola abierta. Las branches se conservan en git."
+        );
+        assert_eq!(
+            delete_feature_question(3),
+            "¿Eliminar esta feature? Se cerrarán sus 3 consolas abiertas. Las branches se conservan en git."
+        );
+    }
+
+    #[test]
     fn badges_describe_agent_state() {
         assert_eq!(status_badge(&AgentStatusDto::Running).0, "running");
         assert_eq!(
@@ -489,5 +633,75 @@ mod tests {
             terminal_paths(&v(&["/home/a/it's here.md"])),
             r"'/home/a/it'\''s here.md' "
         );
+    }
+
+    #[test]
+    fn feature_order_round_trips_and_skips_garbage() {
+        assert_eq!(parse_feature_order("3\n1\nx\n3\n 7 \n"), [3, 1, 7]);
+        assert_eq!(serialize_feature_order(&[3, 1]), "3\n1\n");
+        assert_eq!(
+            parse_feature_order(&serialize_feature_order(&[5, 2, 9])),
+            [5, 2, 9]
+        );
+        assert!(parse_feature_order("").is_empty());
+    }
+
+    #[test]
+    fn saved_order_applies_and_new_features_go_last() {
+        // 2 ya no existe; 4 es nueva.
+        assert_eq!(ordered_features(&[1, 3, 4], &[3, 2, 1]), [3, 1, 4]);
+        assert_eq!(ordered_features(&[1, 2], &[]), [1, 2]);
+        assert!(ordered_features(&[], &[1]).is_empty());
+    }
+
+    #[test]
+    fn features_move_before_another_or_to_the_end() {
+        let order = [1, 2, 3, 4];
+        assert_eq!(move_feature_before(&order, 4, Some(2)), [1, 4, 2, 3]);
+        assert_eq!(move_feature_before(&order, 1, Some(3)), [2, 1, 3, 4]);
+        assert_eq!(move_feature_before(&order, 2, None), [1, 3, 4, 2]);
+        assert_eq!(move_feature_before(&order, 2, Some(2)), order);
+        assert_eq!(move_feature_before(&order, 9, Some(1)), order);
+        // Un destino que no existe equivale al final.
+        assert_eq!(move_feature_before(&order, 1, Some(9)), [2, 3, 4, 1]);
+    }
+
+    #[test]
+    fn features_move_up_and_down_within_bounds() {
+        let order = [1, 2, 3];
+        assert_eq!(move_feature_by(&order, 2, -1), [2, 1, 3]);
+        assert_eq!(move_feature_by(&order, 2, 1), [1, 3, 2]);
+        assert_eq!(move_feature_by(&order, 1, -1), order);
+        assert_eq!(move_feature_by(&order, 3, 5), order);
+        assert_eq!(move_feature_by(&order, 9, 1), order);
+    }
+
+    #[test]
+    fn parent_folder_of_unix_and_windows_paths() {
+        assert_eq!(
+            parent_folder("/Users/ana/code/gryphus"),
+            Some("/Users/ana/code")
+        );
+        assert_eq!(
+            parent_folder("/Users/ana/code/gryphus/"),
+            Some("/Users/ana/code")
+        );
+        assert_eq!(parent_folder("/gryphus"), Some("/"));
+        assert_eq!(parent_folder(r"C:\code\gryphus"), Some(r"C:\code"));
+        assert_eq!(parent_folder(r"C:\gryphus"), Some(r"C:\"));
+        assert_eq!(parent_folder("gryphus"), None);
+    }
+
+    #[test]
+    fn child_path_keeps_the_separator_of_the_parent() {
+        assert_eq!(
+            child_path("/Users/ana/code", " app "),
+            "/Users/ana/code/app"
+        );
+        assert_eq!(child_path("/Users/ana/code/", "app"), "/Users/ana/code/app");
+        assert_eq!(child_path("/", "app"), "/app");
+        assert_eq!(child_path(r"C:\code", "app"), r"C:\code\app");
+        assert_eq!(child_path(r"C:\", "app"), r"C:\app");
+        assert_eq!(child_path("C:/code", "app"), "C:/code/app");
     }
 }

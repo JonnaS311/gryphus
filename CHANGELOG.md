@@ -13,6 +13,35 @@ Cambios notables de cada versión de Gryphus. Los instaladores están en
   app. Con agentes activos o cambios sin guardar se pide confirmación antes de
   reiniciar. En Linux solo se actualiza el AppImage (el `.deb` sigue siendo manual).
   Quien tenga la 0.3.0 o anterior debe instalar esta versión a mano una vez.
+- **Menú Proyecto** en la barra superior con **Nuevo proyecto…**, Abrir proyecto…,
+  Buscar archivo… y Cerrar proyecto. "Nuevo proyecto" pide nombre y ubicación, crea
+  la carpeta con un repositorio git y un commit inicial vacío (así ya se pueden crear
+  features) y la abre. También está en la pantalla de bienvenida.
+- **Reordenar features:** arrastra la cabecera de una feature para subirla o bajarla
+  (o usa "Mover arriba" / "Mover abajo" en su menú contextual). El orden se recuerda
+  por proyecto y su color no cambia al moverla.
+- **Buscar con Ctrl+F** (⌘F en macOS) en el editor y en el diff. En el diff, los
+  aciertos se marcan y se recorren con Enter / Mayús+Enter, con opción de distinguir
+  mayúsculas; en el editor, el panel de búsqueda de CodeMirror ahora está arriba y
+  en español.
+- **Buscador de archivos con Ctrl+G** (⌘G en macOS): búsqueda difusa por nombre o
+  ruta en el worktree activo (sin lo ignorado por `.gitignore`); Enter lo abre en el
+  editor.
+
+### Mejoras
+
+- **Los enlaces de la terminal se abren directamente** en el navegador del sistema
+  con un clic, sin el aviso "Do you want to navigate to…? WARNING: This link could
+  potentially be dangerous" (que además no llegaba a abrirlos). Solo enlaces `http` y
+  `https`.
+- **Eliminar una feature cierra sus consolas:** los agentes en marcha se detienen
+  solos (la confirmación avisa de cuántos), sin tener que detenerlos uno a uno. Si se
+  cancela por cambios sin commit, siguen abiertas.
+- La lista de archivos del diff es ahora un árbol de carpetas como el de GitHub:
+  carpetas contraíbles, las cadenas de una sola subcarpeta en una fila
+  (`config/email_templates/es`) y el diff en el mismo orden.
+- **Copiar la ruta desde el diff:** junto a los contadores +/− de cada archivo, un
+  botón copia su ruta relativa (p. ej. `src/services/api_client.py`).
 
 ### Cambios
 

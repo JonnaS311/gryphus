@@ -28,6 +28,8 @@ extern "C" {
     fn get_text(this: &JsEditor, key: &str) -> Option<String>;
     #[wasm_bindgen(method)]
     fn focus(this: &JsEditor);
+    #[wasm_bindgen(method, js_name = openSearch)]
+    fn open_search(this: &JsEditor);
     #[wasm_bindgen(method)]
     fn destroy(this: &JsEditor);
 }
@@ -104,6 +106,11 @@ impl Editor {
 
     pub fn focus(&self) {
         self.js.focus();
+    }
+
+    /// Abre la búsqueda de CodeMirror en el documento activo (o la enfoca).
+    pub fn open_search(&self) {
+        self.js.open_search();
     }
 
     pub fn destroy(&self) {

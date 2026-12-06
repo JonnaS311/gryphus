@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use futures_channel::oneshot;
 
-use gryphus_ipc::{FileStatusDto, GitOverviewDto, IpcError, ProjectDto};
+use gryphus_ipc::{FeatureDto, FileStatusDto, GitOverviewDto, IpcError, ProjectDto};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -155,6 +155,9 @@ pub struct Store {
     /// Color elegido a mano por feature (id → tono de `logic::FEATURE_HUES`), del
     /// proyecto `colors_project`. Es preferencia de la UI: va en `localStorage`.
     pub feature_colors: RwSignal<HashMap<u64, u16>>,
+    /// Orden elegido a mano de las features (ids) del proyecto `colors_project`
+    /// (`localStorage`). Las que no aparecen van al final. Ver [`Store::features_in_order`].
+    pub feature_order: RwSignal<Vec<u64>>,
     colors_project: StoredValue<Option<String>>,
     /// Número de la última petición de `get_project`: una respuesta más antigua que
     /// llega tarde no debe pisar el estado nuevo.
@@ -174,6 +177,10 @@ pub struct Store {
     pub entry_drag: RwSignal<Option<EntryDrag>>,
     /// Texto que la terminal del agente debe pegar (rutas soltadas o pegadas).
     pub terminal_paste: RwSignal<Option<String>>,
+    /// Buscador de archivos del worktree activo (Ctrl+G) abierto.
+    pub finder_open: RwSignal<bool>,
+    /// Diálogo "Nuevo proyecto" abierto.
+    pub new_project_open: RwSignal<bool>,
 }
 
 impl Store {
@@ -203,6 +210,7 @@ impl Store {
             settings_open: RwSignal::new(false),
             panes: RwSignal::new(Panes::default()),
             feature_colors: RwSignal::new(HashMap::new()),
+            feature_order: RwSignal::new(Vec::new()),
             colors_project: StoredValue::new(None),
             project_req: StoredValue::new(0),
             collapsed: RwSignal::new(HashSet::new()),
@@ -214,6 +222,8 @@ impl Store {
             drop_target: RwSignal::new(None),
             entry_drag: RwSignal::new(None),
             terminal_paste: RwSignal::new(None),
+            finder_open: RwSignal::new(false),
+            new_project_open: RwSignal::new(false),
         }
     }
 
@@ -535,25 +545,37 @@ impl Store {
     }
 
     /// Copia al portapapeles del sistema la ruta de `path` (relativa al worktree;
-    /// `""` es la raíz): absoluta, o relativa al worktree si `relative`.
+    /// `""` es la raíz): absoluta, o relativa al worktree si `relative`. Un fallo se
+    /// muestra en el aviso de error.
     pub fn copy_path_text(self, worktree: u64, path: String, relative: bool) {
+        spawn_local(async move {
+            if let Err(message) = self.path_to_clipboard(worktree, &path, relative).await {
+                self.error.set(Some(message));
+            }
+        });
+    }
+
+    /// Como [`Self::copy_path_text`], pero espera a que la ruta esté en el
+    /// portapapeles (para confirmarlo en pantalla) y devuelve el error.
+    pub async fn path_to_clipboard(
+        self,
+        worktree: u64,
+        path: &str,
+        relative: bool,
+    ) -> Result<(), String> {
         let windows = dom::os() == dom::Os::Windows;
         let text = if relative {
-            logic::native_path(&path, windows)
+            logic::native_path(path, windows)
         } else {
             let root = self.project.with_untracked(|p| {
                 p.as_ref()
                     .and_then(|p| logic::worktree(p, worktree))
                     .map(|w| w.path.clone())
             });
-            let Some(root) = root else { return };
-            logic::absolute_path(&root, &path, windows)
+            let root = root.ok_or("el worktree ya no está en el proyecto")?;
+            logic::absolute_path(&root, path, windows)
         };
-        spawn_local(async move {
-            if let Err(message) = dom::copy_text(&text).await {
-                self.error.set(Some(message));
-            }
-        });
+        dom::copy_text(&text).await
     }
 
     /// Pide confirmación y manda `path` (archivo o carpeta) a la papelera del sistema.
@@ -728,7 +750,11 @@ impl Store {
         format!("gryphus.feature-colors.{project}")
     }
 
-    /// Carga los colores elegidos del proyecto abierto (solo si cambió de proyecto).
+    fn order_key(project: &str) -> String {
+        format!("gryphus.feature-order.{project}")
+    }
+
+    /// Carga los colores y el orden elegidos del proyecto abierto (solo si cambió de proyecto).
     fn load_feature_colors(&self, project: Option<String>) {
         if self.colors_project.with_value(|p| *p == project) {
             return;
@@ -738,8 +764,64 @@ impl Store {
             .and_then(|id| prefs::load(&Self::colors_key(id)))
             .map(|t| logic::parse_feature_colors(&t))
             .unwrap_or_default();
+        let order = project
+            .as_deref()
+            .and_then(|id| prefs::load(&Self::order_key(id)))
+            .map(|t| logic::parse_feature_order(&t))
+            .unwrap_or_default();
         self.colors_project.set_value(project);
         self.feature_colors.set(colors);
+        self.feature_order.set(order);
+    }
+
+    /// Features en el orden en que se muestran: el elegido a mano y las nuevas al final.
+    pub fn features_in_order(&self) -> Vec<FeatureDto> {
+        self.project.with(|p| {
+            let Some(p) = p else { return Vec::new() };
+            let ids: Vec<u64> = p.features.iter().map(|f| f.id).collect();
+            self.feature_order
+                .with(|saved| logic::ordered_features(&ids, saved))
+                .into_iter()
+                .filter_map(|id| logic::feature(p, id).cloned())
+                .collect()
+        })
+    }
+
+    /// Ids de las features en el orden mostrado (sin suscribirse).
+    pub fn feature_ids_in_order(&self) -> Vec<u64> {
+        let ids: Vec<u64> = self.project.with_untracked(|p| {
+            p.iter()
+                .flat_map(|p| p.features.iter().map(|f| f.id))
+                .collect()
+        });
+        self.feature_order
+            .with_untracked(|saved| logic::ordered_features(&ids, saved))
+    }
+
+    /// Coloca la feature `id` justo antes de `before` (`None`: al final) y lo recuerda.
+    pub fn move_feature(&self, id: u64, before: Option<u64>) {
+        let order = logic::move_feature_before(&self.feature_ids_in_order(), id, before);
+        self.set_feature_order(order);
+    }
+
+    /// Sube (`delta` < 0) o baja la feature `id` y lo recuerda.
+    pub fn shift_feature(&self, id: u64, delta: isize) {
+        let order = logic::move_feature_by(&self.feature_ids_in_order(), id, delta);
+        self.set_feature_order(order);
+    }
+
+    fn set_feature_order(&self, order: Vec<u64>) {
+        if self.feature_ids_in_order() == order {
+            return;
+        }
+        let Some(project) = self.colors_project.get_value() else {
+            return;
+        };
+        prefs::save(
+            &Self::order_key(&project),
+            &logic::serialize_feature_order(&order),
+        );
+        self.feature_order.set(order);
     }
 
     /// Fija el color de una feature (`None` = el automático por posición) y lo recuerda.
@@ -809,6 +891,16 @@ impl Store {
         });
     }
 
+    /// Crea un proyecto nuevo (carpeta + repositorio git) y lo abre como
+    /// [`Self::open_project`]. Devuelve el error para mostrarlo en el diálogo.
+    pub async fn create_project(self, parent: String, name: String) -> Result<(), IpcError> {
+        let res = ipc::create_project(parent, name).await?;
+        if !res.other_window {
+            self.refresh_project();
+        }
+        Ok(())
+    }
+
     /// Diálogo nativo de carpeta y luego [`Self::open_project`].
     pub fn pick_and_open(self) {
         spawn_local(async move {
@@ -835,6 +927,7 @@ impl Store {
             self.status.set(Vec::new());
             self.overview.set(None);
             self.expanded.set(HashSet::new());
+            self.finder_open.set(false);
             self.show_view(CenterView::Agent);
             self.refresh_project();
         });

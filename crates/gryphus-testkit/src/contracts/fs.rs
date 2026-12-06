@@ -1,6 +1,7 @@
 //! Contrato de `FsPort`.
 //!
 //! Semántica acordada:
+//! - `list_files`: todos los niveles, sin `.git` ni lo ignorado, ordenados por ruta.
 //! - `list_dir`: un nivel; directorios primero y luego archivos, por nombre sin
 //!   distinguir mayúsculas; nunca muestra `.git`; marca lo ignorado por `.gitignore`.
 //! - `read_file`: `Text` si es UTF-8 sin NUL; `Binary` si no; `TooLarge` si supera el límite.
@@ -100,6 +101,38 @@ pub fn list_dir_errors<H: FsHarness>(h: &H) {
         h.port().list_dir(&h.root(), &rel("file.txt")),
         PortErrorKind::InvalidInput,
     );
+}
+
+pub fn list_files_walks_every_level_without_ignored_entries<H: FsHarness>(h: &H) {
+    h.write_raw(".gitignore", b"target/\ndebug.log\n");
+    h.write_raw("src/main.rs", b"");
+    h.write_raw("src/bin/tool.rs", b"");
+    h.write_raw("README.md", b"");
+    h.write_raw("debug.log", b"");
+    h.write_raw("target/out.bin", b"");
+    h.create_dir(".git");
+    h.write_raw(".git/HEAD", b"ref: refs/heads/main");
+    h.create_dir("vacia");
+    let files: Vec<String> = h
+        .port()
+        .list_files(&h.root(), 100)
+        .unwrap()
+        .into_iter()
+        .map(String::from)
+        .collect();
+    assert_eq!(
+        files,
+        [".gitignore", "README.md", "src/bin/tool.rs", "src/main.rs"]
+    );
+}
+
+pub fn list_files_stops_at_the_limit<H: FsHarness>(h: &H) {
+    for i in 0..5 {
+        h.write_raw(&format!("d{i}/f.txt"), b"");
+    }
+    assert_eq!(h.port().list_files(&h.root(), 3).unwrap().len(), 3);
+    assert_eq!(h.port().list_files(&h.root(), 5).unwrap().len(), 5);
+    assert!(h.port().list_files(&h.root(), 0).unwrap().is_empty());
 }
 
 pub fn reads_text_binary_and_too_large<H: FsHarness>(h: &H) {

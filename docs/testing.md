@@ -97,7 +97,7 @@ Corren contra el binario real con config que apunta los tres proveedores a `fake
 5. El agente escribe un archivo → aparece en el explorador y en la vista diff.
 6. Editar y guardar un archivo en el editor → el diff lo refleja.
 7. Detener agente → estado `Exited`; reiniciar → vuelve a `Running`.
-8. Intentar eliminar la feature con agente activo → error visible; tras detenerlo, se elimina.
+8. Eliminar la feature con el agente activo → avisa de que se cerrará su consola, lo detiene y la elimina.
 9. Cerrar y reabrir → features y agentes persistidos (agentes en `Exited`).
 10. Configuración → agente inicial: crear una feature lanza ese agente; con `Ninguno` no se lanza.
 11. Clic en la cabecera de una feature la contrae y expande; cada feature tiene un color distinto.

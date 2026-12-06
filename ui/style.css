@@ -59,6 +59,18 @@ input:focus, select:focus { outline: 1px solid var(--accent); outline-offset: -1
 .nav-btn:hover:not(:disabled) { color: var(--text); background: var(--panel-2); border-color: transparent; }
 .nav-btn.on { color: var(--accent); }
 .nav-project { flex: 1; text-align: center; color: var(--muted); font-size: 0.92rem; }
+/* Menú desplegable "Proyecto" (mismo aspecto que el menú contextual). */
+.nav-menu { position: relative; }
+.nav-menu .context-menu { position: absolute; top: calc(100% + 4px); left: 0; min-width: 220px; }
+.context-menu .shortcut { float: right; margin-left: 16px; color: var(--muted); font-size: 0.85em; }
+.context-menu button:hover:not(:disabled) .shortcut { color: inherit; }
+/* Nuevo proyecto (mismo marco que Configuración). */
+.new-project label { flex-direction: column; align-items: stretch; gap: 4px; }
+.new-project .row input { flex: 1; min-width: 0; }
+.new-project-preview { margin: 10px 0 0; font-size: 0.85rem; line-height: 1.45; overflow-wrap: anywhere; }
+.new-project-preview code { font-family: var(--mono); color: var(--text); }
+.new-project-error { margin: 10px 0 0; color: var(--red); font-size: 0.85rem; white-space: pre-line; overflow-wrap: anywhere; }
+.new-project .settings-footer { justify-content: flex-end; }
 
 .backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); z-index: 20; }
 .settings { position: fixed; top: 56px; left: 50%; transform: translateX(-50%); width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 80px); overflow: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 4px 18px 16px; z-index: 21; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5); }
@@ -113,6 +125,13 @@ input:focus, select:focus { outline: 1px solid var(--accent); outline-offset: -1
 .feature-header .chev { color: hsl(var(--feature-hue, 210) 70% 72%); }
 .feature-count { font-size: 11px; color: var(--muted); padding: 0 6px; border-radius: 8px; background: var(--panel-2); }
 .feature-name { font-weight: 600; flex: 1; }
+/* Reordenar features arrastrando su cabecera. */
+.feature-header { touch-action: none; }
+.feature.dragging { opacity: 0.45; }
+.feature.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.feature-drop-end { height: 2px; margin: 0 6px; }
+.feature-drop-end.active { background: var(--accent); }
+.pane-left.feature-dragging, .pane-left.feature-dragging * { cursor: grabbing !important; user-select: none; }
 /* Un agente de la feature terminó y espera instrucciones: parpadea hasta revisarlo. */
 @keyframes feature-attention {
   0%, 100% { background: hsl(var(--feature-hue, 210) 70% 55% / 0.14); box-shadow: none; }
@@ -204,11 +223,12 @@ input:focus, select:focus { outline: 1px solid var(--accent); outline-offset: -1
 
 /* ── Diff ───────────────────────────────────────────────────────────────── */
 
-.diff-body { flex: 1; min-height: 0; display: flex; }
+.diff-body { flex: 1; min-height: 0; display: flex; position: relative; }
 .diff-files { width: 240px; flex: none; overflow: auto; border-right: 1px solid var(--border); background: var(--panel); padding: 4px 0; }
 .diff-files:empty { display: none; }
-.diff-files-item { display: flex; align-items: center; gap: 6px; width: 100%; padding: 3px 10px; background: none; border: none; border-radius: 0; text-align: left; font-size: 12px; }
-.diff-files-item:hover:not(:disabled) { background: var(--panel-2); }
+.diff-files-item, .diff-tree-dir { display: flex; align-items: center; gap: 6px; width: 100%; padding: 3px 10px 3px calc(6px + var(--depth, 0) * 14px); background: none; border: none; border-radius: 0; text-align: left; font-size: 12px; }
+.diff-files-item:hover:not(:disabled), .diff-tree-dir:hover:not(:disabled) { background: var(--panel-2); }
+.diff-tree-dir .chev { font-size: 10px; }
 .diff-files-item.selected { background: var(--panel-2); box-shadow: inset 2px 0 var(--accent); }
 .diff-files-name { flex: 1; }
 .diff-files-dir { margin-left: 6px; font-size: 11px; }
@@ -220,6 +240,10 @@ input:focus, select:focus { outline: 1px solid var(--accent); outline-offset: -1
 .diff-file summary { padding: 6px 8px; cursor: pointer; display: flex; gap: 10px; min-width: 0; }
 .diff-file .path { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .diff-file summary .added, .diff-file summary .removed { flex: none; }
+.diff-file summary .diff-copy { flex: none; display: inline-flex; align-items: center; padding: 0 2px; }
+.diff-file summary .diff-copy.copied { color: var(--green); }
+/* Iconos SVG en línea: trazo con el color del texto del botón. */
+.glyph { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .diff-file .path:hover { color: var(--accent); text-decoration: underline; }
 .added { color: var(--green); }
 .removed { color: var(--red); }
@@ -248,6 +272,31 @@ input:focus, select:focus { outline: 1px solid var(--accent); outline-offset: -1
 .hl-emphasis { font-style: italic; }
 .hl-strike { text-decoration: line-through; }
 .hl-link { text-decoration: underline; }
+/* Búsqueda en el diff (Ctrl+F). */
+.find-hit { background: rgba(229, 192, 123, 0.35); border-radius: 2px; box-shadow: 0 0 0 1px rgba(229, 192, 123, 0.5); }
+.find-hit.current { background: rgba(255, 166, 0, 0.75); color: #15171c; box-shadow: 0 0 0 1px #ffa600; }
+.find-bar { position: absolute; top: 6px; right: 18px; z-index: 5; display: flex; align-items: center; gap: 4px; padding: 4px 6px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4); font-size: 12px; }
+.find-bar input { width: 220px; padding: 3px 6px; }
+.find-count { min-width: 82px; text-align: center; white-space: nowrap; }
+.find-bar button.icon { padding: 2px 6px; border-radius: 4px; }
+.find-bar button.icon.on { color: var(--accent); background: rgba(106, 167, 255, 0.15); }
+/* Búsqueda del editor (panel de CodeMirror, arriba como en VS Code). */
+.editor .cm-panels { background: var(--panel-2); color: var(--text); border-color: var(--border); }
+.editor .cm-panel.cm-search { padding: 6px 8px; font-family: var(--ui-font); font-size: 12px; }
+.editor .cm-panel.cm-search input, .editor .cm-panel.cm-search button { font-family: var(--ui-font); font-size: 12px; }
+.editor .cm-panel.cm-search label { font-size: 12px; }
+
+/* Buscador de archivos (Ctrl+G). */
+.finder { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); width: min(620px, calc(100vw - 32px)); display: flex; flex-direction: column; max-height: calc(100vh - 120px); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; z-index: 21; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5); overflow: hidden; }
+.finder > input { margin: 8px; padding: 6px 10px; font-size: 1.05em; }
+.finder-list { list-style: none; margin: 0; padding: 0 0 6px; overflow: auto; }
+.finder-item { display: flex; align-items: center; gap: 8px; padding: 4px 12px; cursor: pointer; white-space: nowrap; }
+.finder-item.selected { background: rgba(106, 167, 255, 0.18); box-shadow: inset 2px 0 var(--accent); }
+.finder-name { flex: none; max-width: 60%; }
+.finder-dir { font-size: 0.88em; }
+.finder-hit { color: var(--accent); font-weight: 600; }
+.finder-empty { padding: 8px 14px 12px; margin: 0; }
+.finder-footer { display: flex; justify-content: space-between; gap: 12px; padding: 6px 12px; border-top: 1px solid var(--border); font-size: 11px; }
 
 /* ── Explorador ─────────────────────────────────────────────────────────── */
 

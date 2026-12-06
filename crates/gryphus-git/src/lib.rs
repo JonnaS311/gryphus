@@ -62,7 +62,64 @@ impl CliGit {
     }
 }
 
+/// Mensaje del commit vacío con el que empieza un repositorio creado por Gryphus.
+pub const INITIAL_COMMIT_MESSAGE: &str = "Initial commit";
+
 impl GitPort for CliGit {
+    fn init_repo(&self, dir: &Path) -> PortResult<()> {
+        let io = |e: std::io::Error| {
+            let kind = match e.kind() {
+                std::io::ErrorKind::NotFound => PortErrorKind::NotFound,
+                std::io::ErrorKind::PermissionDenied => PortErrorKind::PermissionDenied,
+                std::io::ErrorKind::AlreadyExists => PortErrorKind::AlreadyExists,
+                _ => PortErrorKind::Io,
+            };
+            PortError::new(kind, format!("{}: {e}", dir.display()))
+        };
+        let existed = match std::fs::metadata(dir) {
+            Ok(meta) => {
+                let empty = meta.is_dir() && std::fs::read_dir(dir).map_err(io)?.next().is_none();
+                if !empty {
+                    return Err(PortError::new(
+                        PortErrorKind::AlreadyExists,
+                        format!("{} ya existe y no está vacía", dir.display()),
+                    ));
+                }
+                true
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir(dir).map_err(io)?;
+                false
+            }
+            Err(e) => return Err(io(e)),
+        };
+        // `--no-verify`: los hooks globales (`core.hooksPath`) no tienen nada que
+        // revisar en un commit vacío.
+        let result = self.write(dir, ["init", "--quiet"]).and_then(|_| {
+            self.write(
+                dir,
+                [
+                    "commit",
+                    "--quiet",
+                    "--allow-empty",
+                    "--no-verify",
+                    "-m",
+                    INITIAL_COMMIT_MESSAGE,
+                ],
+            )
+        });
+        if let Err(e) = result {
+            // La carpeta estaba vacía o no existía: no hay nada del usuario que perder.
+            let _ = if existed {
+                std::fs::remove_dir_all(dir.join(".git"))
+            } else {
+                std::fs::remove_dir_all(dir)
+            };
+            return Err(e);
+        }
+        Ok(())
+    }
+
     fn repo_info(&self, root: &Path) -> PortResult<RepoInfo> {
         let top = self.read(root, ["rev-parse", "--show-toplevel"])?;
         // Falla (exit 1) si HEAD está desacoplado: eso es `None`, no un error.

@@ -19,6 +19,14 @@ pub async fn open_project(path: String) -> IpcResult<OpenProjectRes> {
     invoke(cmd::OPEN_PROJECT, Some(&OpenProjectReq { path })).await
 }
 
+pub async fn create_project(parent: String, name: String) -> IpcResult<OpenProjectRes> {
+    invoke(
+        cmd::CREATE_PROJECT,
+        Some(&CreateProjectReq { parent, name }),
+    )
+    .await
+}
+
 pub async fn get_project() -> IpcResult<Option<ProjectDto>> {
     call(cmd::GET_PROJECT).await
 }
@@ -103,6 +111,11 @@ pub async fn list_dir(worktree: u64, path: String) -> IpcResult<Vec<DirEntryDto>
     invoke(cmd::LIST_DIR, Some(&PathReq { worktree, path })).await
 }
 
+/// Todas las rutas de archivos del worktree (buscador de archivos).
+pub async fn list_files(worktree: u64) -> IpcResult<Vec<String>> {
+    invoke(cmd::LIST_FILES, Some(&WorktreeReq { worktree })).await
+}
+
 pub async fn read_file(worktree: u64, path: String) -> IpcResult<FileContentDto> {
     invoke(cmd::READ_FILE, Some(&PathReq { worktree, path })).await
 }
@@ -167,6 +180,11 @@ pub async fn copy_path(
 /// Muestra la ruta en el gestor de archivos del sistema (`""` abre la raíz).
 pub async fn reveal_path(worktree: u64, path: String) -> IpcResult<()> {
     invoke(cmd::REVEAL_PATH, Some(&PathReq { worktree, path })).await
+}
+
+/// Abre un enlace web en el navegador del sistema (solo `http` y `https`).
+pub async fn open_url(url: String) -> IpcResult<()> {
+    invoke(cmd::OPEN_URL, Some(&OpenUrlReq { url })).await
 }
 
 /// Manda el archivo o carpeta a la papelera del sistema.

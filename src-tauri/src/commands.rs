@@ -239,6 +239,27 @@ pub async fn open_project(
     })
 }
 
+/// Crea la carpeta `name` en `parent` con un repositorio git nuevo y la abre como
+/// [`open_project`] (en esta ventana si está vacía; si no, en otra).
+#[tauri::command]
+pub async fn create_project(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    req: CreateProjectReq,
+) -> CmdResult<OpenProjectRes> {
+    let git = state.git.clone();
+    let parent = PathBuf::from(&req.parent);
+    let dir = blocking(move || {
+        gryphus_app::create_project(git.as_ref(), &parent, &req.name).map_err(dto::error)
+    })
+    .await?;
+    let req = OpenProjectReq {
+        path: dir.to_string_lossy().into_owned(),
+    };
+    open_project(app, window, state, req).await
+}
+
 /// Reabre el último proyecto en la ventana principal, una sola vez por proceso.
 /// Si ya no se puede abrir (repo borrado o movido) se olvida en silencio y la
 /// ventana queda en la bienvenida.
@@ -485,6 +506,20 @@ pub async fn list_dir(
 }
 
 #[tauri::command]
+pub async fn list_files(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    req: WorktreeReq,
+) -> CmdResult<Vec<String>> {
+    with_session(&state, &window, move |s| {
+        s.list_files(WorktreeId::from_raw(req.worktree), LIST_FILES_LIMIT)
+            .map(|v| v.into_iter().map(String::from).collect())
+            .map_err(dto::error)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn read_file(
     window: WebviewWindow,
     state: State<'_, AppState>,
@@ -582,6 +617,19 @@ pub async fn reveal_path(
         crate::reveal::reveal(&path, !req.path.is_empty()).map_err(internal)
     })
     .await
+}
+
+/// Abre un enlace web en el navegador del sistema, sin preguntar (los de la terminal
+/// de un agente). Solo `http` y `https`.
+#[tauri::command]
+pub async fn open_url(req: OpenUrlReq) -> CmdResult<()> {
+    let url = crate::browser::checked(&req.url)
+        .map_err(|reason| IpcError {
+            code: "INVALID_INPUT".into(),
+            message: reason.message().into(),
+        })?
+        .to_owned();
+    blocking(move || crate::browser::open(&url).map_err(internal)).await
 }
 
 /// Manda el archivo o carpeta a la papelera del sistema (recuperable desde allí).

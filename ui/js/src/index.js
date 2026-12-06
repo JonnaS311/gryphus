@@ -8,10 +8,12 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
+import { linkHandler } from './links.js';
 
 import { basicSetup } from 'codemirror';
 import { EditorState, Prec } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
+import { search, openSearchPanel } from '@codemirror/search';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { rust } from '@codemirror/lang-rust';
 import { javascript } from '@codemirror/lang-javascript';
@@ -102,13 +104,17 @@ function monoFont() {
  * `onPasteNonText()` se llama al pegar (Ctrl+V, Ctrl+Shift+V, Mayús+Insert, menú)
  * cuando el portapapeles no tiene texto: archivos copiados o una imagen. Rust
  * decide qué escribir (ui/src/store.rs → paste_non_text_into_agent).
+ *
+ * `onOpenLink(url)` se llama al hacer clic en un enlace web de la terminal: Rust lo
+ * abre en el navegador del sistema, sin el `confirm()` de xterm (ver links.js).
  */
-export function createTerminal(el, onData, onResize, onPasteNonText) {
+export function createTerminal(el, onData, onResize, onPasteNonText, onOpenLink) {
   const term = new Terminal({
     ...monoFont(),
     cursorBlink: true,
     scrollback: 10000,
     theme: { background: '#15171c', foreground: '#d7dae0' },
+    linkHandler: linkHandler((url) => onOpenLink(url)),
   });
   lastTerminal = term;
   const fit = new FitAddon();
@@ -235,6 +241,54 @@ export function createTerminal(el, onData, onResize, onPasteNonText) {
 }
 
 // ── Editor ──────────────────────────────────────────────────────────────────
+
+const IS_MAC = /Mac/.test(navigator.platform || navigator.userAgent);
+
+/** Textos de CodeMirror en español (panel de búsqueda e ir a línea). */
+const PHRASES = {
+  Find: 'Buscar',
+  Replace: 'Reemplazar',
+  next: 'siguiente',
+  previous: 'anterior',
+  all: 'todos',
+  'match case': 'mayúsculas',
+  'by word': 'palabra completa',
+  regexp: 'expresión regular',
+  replace: 'reemplazar',
+  'replace all': 'reemplazar todos',
+  close: 'cerrar',
+  'current match': 'coincidencia actual',
+  'replaced $ matches': '$ coincidencias reemplazadas',
+  'replaced match on line $': 'coincidencia reemplazada en la línea $',
+  'on line': 'en la línea',
+  'Go to line': 'Ir a la línea',
+  go: 'ir',
+  'Folded lines': 'Líneas plegadas',
+  'Unfolded lines': 'Líneas desplegadas',
+  'folded code': 'código plegado',
+  unfold: 'desplegar',
+  'Fold line': 'Plegar línea',
+  'Unfold line': 'Desplegar línea',
+};
+
+/**
+ * Atajos propios por encima de los de `basicSetup`:
+ * - Ctrl+F (también en macOS, además de ⌘F) abre la búsqueda.
+ * - ⌘G / Ctrl+G es el buscador de archivos de Gryphus (lo atiende Rust en la
+ *   ventana): aquí no hace "siguiente coincidencia" (Enter y F3 lo siguen haciendo).
+ */
+const searchKeys = Prec.highest(
+  keymap.of([
+    { key: 'Mod-f', run: openSearchPanel, scope: 'editor search-panel', preventDefault: true },
+    ...(IS_MAC
+      ? [
+          { key: 'Ctrl-f', run: openSearchPanel, scope: 'editor search-panel', preventDefault: true },
+          { key: 'Ctrl-g', run: () => true, scope: 'editor search-panel' },
+        ]
+      : []),
+    { key: 'Mod-g', run: () => true, scope: 'editor search-panel' },
+  ]),
+);
 
 const legacy = (mode) => () => StreamLanguage.define(mode);
 
@@ -416,7 +470,10 @@ export function createEditor(el, onSave, onDirty) {
         },
       ]),
     ),
+    searchKeys,
     basicSetup,
+    search({ top: true }),
+    EditorState.phrases.of(PHRASES),
     oneDark,
     languageFor(name),
     EditorView.updateListener.of((update) => {
@@ -507,6 +564,11 @@ export function createEditor(el, onSave, onDirty) {
     },
     focus() {
       view.focus();
+    },
+    /** Abre el panel de búsqueda (o lo enfoca y selecciona su texto si ya está abierto). */
+    openSearch() {
+      if (!active) return;
+      openSearchPanel(view);
     },
     destroy() {
       docs.clear();

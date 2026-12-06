@@ -1,8 +1,11 @@
-//! Barra superior: abrir y cerrar proyecto, y configuración de apariencia.
+//! Barra superior: menú Proyecto (nuevo, abrir, cerrar) y configuración de apariencia.
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
+use crate::bridge::dom;
+use crate::layout::SearchKey;
+use crate::panels::new_project::NewProjectDialog;
 use crate::settings::{
     clamp_size, Settings, INITIAL_AGENTS, MONO_FONTS, SIZE_MAX, SIZE_MIN, UI_FONTS,
 };
@@ -23,7 +26,7 @@ pub fn Navbar() -> impl IntoView {
             .with(|p| p.as_ref().map(|p| p.root.clone()).unwrap_or_default())
     };
 
-    let close = move |_| {
+    let close = move || {
         let warning = store.close_warning();
         spawn_local(async move {
             if let Some(warning) = warning {
@@ -35,26 +38,106 @@ pub fn Navbar() -> impl IntoView {
         });
     };
 
+    // Menú desplegable "Proyecto": se cierra al elegir, al hacer clic fuera o con Esc.
+    let (menu_open, set_menu_open) = signal(false);
+    let _outside = window_event_listener(leptos::ev::click, move |_| {
+        if menu_open.get_untracked() {
+            set_menu_open.set(false);
+        }
+    });
+    let _blur = window_event_listener(leptos::ev::blur, move |_| {
+        if menu_open.get_untracked() {
+            set_menu_open.set(false);
+        }
+    });
+    let _esc = window_event_listener(leptos::ev::keydown, move |ev| {
+        if ev.key() == "Escape" && menu_open.get_untracked() {
+            ev.stop_propagation();
+            set_menu_open.set(false);
+        }
+    });
+    let item = move |action: fn(Store)| {
+        move |ev: leptos::ev::MouseEvent| {
+            ev.stop_propagation();
+            set_menu_open.set(false);
+            action(store);
+        }
+    };
+    let mac = dom::is_mac();
+
     view! {
         <nav class="navbar">
             <span class="brand">"Gryphus"</span>
-            <button
-                id="nav-open"
-                class="nav-btn"
-                title="Abrir un repositorio (en otra ventana si esta ya tiene uno)"
-                on:click=move |_| store.pick_and_open()
-            >
-                "Abrir proyecto…"
-            </button>
-            <button
-                id="nav-close"
-                class="nav-btn"
-                title="Cerrar el proyecto de esta ventana"
-                disabled=move || !has_project()
-                on:click=close
-            >
-                "Cerrar proyecto"
-            </button>
+            <div class="nav-menu">
+                <button
+                    id="nav-project"
+                    class="nav-btn"
+                    class:on=move || menu_open.get()
+                    aria-haspopup="menu"
+                    aria-expanded=move || menu_open.get().to_string()
+                    on:click=move |ev| {
+                        ev.stop_propagation();
+                        store.menu.set(None);
+                        set_menu_open.update(|o| *o = !*o);
+                    }
+                >
+                    "Proyecto ▾"
+                </button>
+                <Show when=move || menu_open.get()>
+                    <ul class="context-menu" role="menu" aria-label="Proyecto">
+                        <li>
+                            <button
+                                id="nav-new"
+                                role="menuitem"
+                                title="Crear una carpeta con un repositorio git nuevo y abrirla"
+                                on:click=item(|store| store.new_project_open.set(true))
+                            >
+                                "Nuevo proyecto…"
+                            </button>
+                        </li>
+                        <li>
+                            <button
+                                id="nav-open"
+                                role="menuitem"
+                                title="Abrir un repositorio (en otra ventana si esta ya tiene uno)"
+                                on:click=item(|store| store.pick_and_open())
+                            >
+                                "Abrir proyecto…"
+                            </button>
+                        </li>
+                        <li>
+                            <button
+                                id="nav-find-file"
+                                role="menuitem"
+                                title="Buscar un archivo del worktree activo y abrirlo en el editor"
+                                disabled=move || {
+                                    !has_project() || store.active_worktree.with(Option::is_none)
+                                }
+                                on:click=item(|store| store.finder_open.set(true))
+                            >
+                                "Buscar archivo…"
+                                <span class="shortcut">{SearchKey::Files.label(mac)}</span>
+                            </button>
+                        </li>
+                        <li class="separator" role="separator"></li>
+                        <li>
+                            <button
+                                id="nav-close"
+                                role="menuitem"
+                                title="Cerrar el proyecto de esta ventana"
+                                disabled=move || !has_project()
+                                on:click=move |ev| {
+                                    ev.stop_propagation();
+                                    set_menu_open.set(false);
+                                    close();
+                                }
+                            >
+                                "Cerrar proyecto"
+                            </button>
+                        </li>
+                    </ul>
+                </Show>
+            </div>
             <span class="nav-project ellipsis" title=project_root>
                 {project_name}
             </span>
@@ -69,6 +152,9 @@ pub fn Navbar() -> impl IntoView {
         </nav>
         <Show when=move || store.settings_open.get()>
             <SettingsDialog/>
+        </Show>
+        <Show when=move || store.new_project_open.get()>
+            <NewProjectDialog/>
         </Show>
     }
 }

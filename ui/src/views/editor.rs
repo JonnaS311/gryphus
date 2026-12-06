@@ -1,6 +1,7 @@
 //! Editor con pestañas (CodeMirror). Cada archivo abierto es una pestaña con su propio
 //! documento (cursor e historial de deshacer). Ctrl+S guarda, Ctrl+W cierra la pestaña
-//! (pregunta si hay cambios sin guardar) y Ctrl+Tab / Ctrl+Shift+Tab cambian de pestaña.
+//! (pregunta si hay cambios sin guardar), Ctrl+Tab / Ctrl+Shift+Tab cambian de pestaña
+//! y Ctrl+F abre la búsqueda de CodeMirror.
 //! En macOS son ⌘S y ⌘W; Ctrl+Tab no cambia.
 //! Si un archivo abierto cambia en disco y no tiene cambios sin guardar, se recarga.
 
@@ -15,7 +16,7 @@ use crate::bridge::editor::Editor;
 use crate::bridge::icons as bridge_icons;
 use crate::icons;
 use crate::ipc;
-use crate::layout::CenterView;
+use crate::layout::{CenterView, SearchKey};
 use crate::logic;
 use crate::store::{OpenFile, SaveAnswer, Store};
 
@@ -317,7 +318,8 @@ pub fn CodeEditor() -> impl IntoView {
             return;
         }
         // Cerrar usa el modificador principal (⌘W en macOS); cambiar de pestaña
-        // es Ctrl+Tab en todas partes (⌘Tab es del sistema en macOS).
+        // es Ctrl+Tab en todas partes (⌘Tab es del sistema en macOS). Buscar:
+        // ⌘F o Ctrl+F (ver `layout::SearchKey`).
         match ev.key().as_str() {
             "w" | "W" if crate::bridge::dom::primary_mod(&ev) => {
                 if let Some(file) = store.open_file.get_untracked() {
@@ -325,6 +327,15 @@ pub fn CodeEditor() -> impl IntoView {
                 }
             }
             "Tab" if ev.ctrl_key() => cycle(if ev.shift_key() { -1 } else { 1 }),
+            _ if crate::bridge::dom::search_key(&ev) == Some(SearchKey::InView)
+                && !store.finder_open.get_untracked() =>
+            {
+                editor.with_value(|e| {
+                    if let Some(e) = e {
+                        e.open_search();
+                    }
+                });
+            }
             _ => return,
         }
         ev.prevent_default();
