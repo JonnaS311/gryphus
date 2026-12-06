@@ -25,39 +25,6 @@ pub const SHIFT: &str = "\u{E008}";
 pub const RELEASE: &str = "\u{E000}";
 pub const ESCAPE: &str = "\u{E00C}";
 
-const MODIFIERS: [char; 4] = ['\u{E008}', '\u{E009}', '\u{E00A}', '\u{E03D}'];
-
-/// En "Element Send Keys" (W3C) cada modificador se alterna: CTRL lo pulsa y otro
-/// CTRL lo suelta. WebKitWebDriver ignora [`RELEASE`] y el modificador seguía
-/// pulsado para el resto del texto (`{CTRL}a{RELEASE}lib` escribía Ctrl+L, Ctrl+I…)
-/// y hasta para la siguiente llamada. Aquí cada `RELEASE`, y el final del texto,
-/// vuelven a enviar los modificadores pulsados para soltarlos.
-pub fn release_explicitly(keys: &str) -> String {
-    let mut held: Vec<char> = Vec::new();
-    let mut out = String::with_capacity(keys.len() + 4);
-    let release = |held: &mut Vec<char>, out: &mut String| {
-        out.extend(held.drain(..).rev());
-    };
-    for c in keys.chars() {
-        if MODIFIERS.contains(&c) {
-            match held.iter().position(|h| *h == c) {
-                Some(i) => {
-                    held.remove(i);
-                }
-                None => held.push(c),
-            }
-            out.push(c);
-        } else if c == '\u{E000}' {
-            release(&mut held, &mut out);
-            out.push(c);
-        } else {
-            out.push(c);
-        }
-    }
-    release(&mut held, &mut out);
-    out
-}
-
 pub fn enabled() -> bool {
     std::env::var("GRYPHUS_E2E").is_ok_and(|v| v == "1")
 }
@@ -527,7 +494,7 @@ impl App {
             .active_element()
             .await
             .unwrap()
-            .send_keys(&release_explicitly(keys))
+            .send_keys(keys)
             .await
             .unwrap();
     }
