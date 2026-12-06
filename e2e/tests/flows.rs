@@ -86,9 +86,7 @@ async fn feature_agent_editor_and_diff() {
     app.click(file_row).await;
     app.wait_text("#editor-path", "src/nuevo.txt").await;
     app.wait_text(".cm-content", "hola").await;
-    app.click(".cm-content").await;
-    app.type_active(&format!("{CTRL}{END}{RELEASE} mundo"))
-        .await;
+    app.append_in_editor(" mundo").await;
     app.type_active(&format!("{CTRL}s{RELEASE}")).await;
     app.wait_css("#editor-saved").await;
     let wt = fx.repo.base().join("repo.worktrees").join("login");
@@ -542,8 +540,7 @@ async fn explorer_folders_and_feature_colors() {
 
     // Con cambios sin guardar en una pestaña de la carpeta no se renombra (se perderían).
     app.wait_text(".cm-content", "a").await;
-    app.click(".cm-content").await;
-    app.type_active(&format!("{CTRL}{END}{RELEASE}b")).await;
+    app.append_in_editor("b").await;
     app.wait_css(r#".editor-tab.dirty[data-path="src/a.txt"]"#)
         .await;
     app.right_click(src).await;

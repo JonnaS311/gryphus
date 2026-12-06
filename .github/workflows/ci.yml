@@ -85,6 +85,58 @@ jobs:
         working-directory: ui/js
         run: npm ci && npm test
 
-  # E2E (tauri-driver) desactivado temporalmente en CI: falla en los runners de
-  # Windows y Linux (issue #6). Se sigue ejecutando en local con GRYPHUS_E2E=1
-  # (ver docs/testing.md).
+  # E2E contra la app real (tauri-driver + WebKitGTK bajo xvfb). Solo en Linux:
+  # es el runner más rápido y basta con un entorno; Windows y macOS quedan
+  # cubiertos por las pruebas unitarias y de integración de `check`. En local
+  # siguen corriendo en Windows con GRYPHUS_E2E=1 (ver docs/testing.md).
+  #
+  # Un runner por archivo de pruebas, en paralelo y sin esperar a `check`: dentro
+  # de un runner van de una en una (comparten ventana). `perf` compila la app en
+  # release (~8 min) y es el más lento; corre en su propio runner a la vez.
+  e2e:
+    name: e2e (${{ matrix.suite }})
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [editor, explorer, flows, terminal, perf]
+    # 24.04: en 26.04 (ubuntu-latest) no existe el paquete webkit2gtk-driver
+    runs-on: ubuntu-24.04
+    env:
+      GRYPHUS_E2E: "1"
+      # Sin sesión de escritorio, GTK esperaba ~30 s por el portal de ajustes y el
+      # bus de accesibilidad antes de abrir la ventana (arranque de 32 s en perf).
+      GTK_USE_PORTAL: "0"
+      NO_AT_BRIDGE: "1"
+      GRYPHUS_STARTUP_LOG: ${{ github.workspace }}/target/e2e-logs/startup.log
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Dependencias de sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf webkit2gtk-driver xvfb
+
+      - run: rustup show
+      # Una caché para las suites de debug y otra para perf (release); solo una
+      # suite la guarda para no subir cinco copias de lo mismo.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e-${{ matrix.suite == 'perf' && 'release' || 'debug' }}
+          save-if: ${{ matrix.suite == 'perf' || matrix.suite == 'flows' }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: trunk,tauri-driver
+
+      - name: E2E (${{ matrix.suite }})
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1000x24" cargo test -p gryphus-e2e --test ${{ matrix.suite }} --no-fail-fast -- --nocapture
+
+      - name: Capturas y logs del driver
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-${{ matrix.suite }}
+          path: |
+            target/e2e-failures
+            target/e2e-screens
+            target/e2e-logs
+          if-no-files-found: ignore

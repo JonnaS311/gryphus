@@ -84,6 +84,20 @@ $env:GRYPHUS_E2E = "1"; cargo test -p gryphus-e2e -- --nocapture
 
 Sin `GRYPHUS_E2E=1` se omiten, así `cargo test --workspace` sigue siendo rápido.
 
+### Cuando una e2e falla
+
+Toda e2e que falla con la app abierta deja un informe, sin hacer nada en la prueba: `App` lo genera al destruirse durante el pánico. Va en `target/e2e-failures/<prueba>/`:
+
+| Archivo | Contenido |
+|---|---|
+| `pantalla.png` | Captura de la WebView en el momento del fallo |
+| `dom.html` | HTML completo |
+| `eventos.txt` | Últimos ~400 eventos: teclas (con modificadores y destino), `beforeinput`, cambios de foco, errores de JS, promesas rechazadas, `console.error` / `console.warn` |
+| `terminal.txt` | Texto de la terminal del agente |
+| `tauri-driver.log` | Log del driver y de la app (stdout/stderr) |
+
+Además se imprime un resumen en la salida de la prueba (URL, elemento con foco, toast o confirmación abiertos, errores, últimos eventos y final de la terminal), así el log de CI ya dice por qué falló. En CI la carpeta se sube como artefacto `e2e-<suite>`. El registro de eventos (`RECORDER` en `e2e/tests/common/mod.rs`) se instala al arrancar y antes de cada clic o tecla, porque abrir un proyecto recarga la página.
+
 `explorer_copy_paths_and_reveal` no abre el gestor de archivos por defecto (dejaría ventanas abiertas). Con `GRYPHUS_E2E_REVEAL=1` (solo Windows) pulsa "Mostrar en el Explorador", comprueba vía `Shell.Application` que la ventana tiene el archivo seleccionado y la cierra.
 
 ### Flujos obligatorios
@@ -113,7 +127,7 @@ Los 9 flujos se cubren con 3 pruebas en `e2e/tests/flows.rs`: `open_project_once
 
 Las e2e ya detectaron un fallo real: el explorador colapsaba las carpetas abiertas con cada cambio en disco.
 
-> En macOS no hay driver de WKWebView. Los e2e están **desactivados temporalmente en CI**: fallaban en los runners de Windows (no se abre la sesión WebDriver) y Linux (WebKitGTK); seguimiento en [#6](https://github.com/JonnaS311/gryphus/issues/6). Se ejecutan en local con `GRYPHUS_E2E=1`.
+> En CI las e2e corren **solo en Linux** (WebKitGTK bajo xvfb, `ubuntu-24.04`), una suite por runner en paralelo; Windows y macOS quedan cubiertos por las pruebas unitarias y de integración. En macOS no hay driver de WKWebView. En local corren también en Windows con `GRYPHUS_E2E=1`. Seguimiento en [#6](https://github.com/JonnaS311/gryphus/issues/6).
 
 ## Guardias de arquitectura
 

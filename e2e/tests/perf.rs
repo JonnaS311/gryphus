@@ -84,6 +84,16 @@ async fn performance_budgets() {
     fx.repo.commit_all(fx.repo.root(), "1000 archivos");
 
     let app = App::start_with(&fx, true).await;
+    // Las mediciones son scripts de decenas de iteraciones: con el límite por
+    // defecto (30 s) un runner lento corta la prueba sin decir qué tardó.
+    app.client
+        .update_timeouts(fantoccini::wd::TimeoutConfiguration::new(
+            Some(Duration::from_secs(180)),
+            None,
+            None,
+        ))
+        .await
+        .expect("límite de scripts");
     app.wait_css("#project-path").await;
     let startup_ms = app.invoke("ui_ready", Value::Null).await;
     // Desglose dentro de la WebView (ms desde el inicio de la navegación).
@@ -109,6 +119,7 @@ async fn performance_budgets() {
         )
         .await;
 
+    eprintln!("perf: abrir proyecto");
     app.open_project(&fx.root()).await;
     app.wait_css(r#".tree-row[data-path="README.md"]"#).await;
     tokio::time::sleep(Duration::from_secs(2)).await;
@@ -117,6 +128,7 @@ async fn performance_budgets() {
     #[cfg(not(windows))]
     let (app_mb, total_private_mb, total_ws_mb) = (f64::NAN, f64::NAN, f64::NAN);
 
+    eprintln!("perf: list_dir / git_status");
     let project = app.invoke("get_project", Value::Null).await;
     let main_wt = project["worktrees"][0]["id"].clone();
     let list_dir = ipc_timing(
@@ -135,6 +147,7 @@ async fn performance_budgets() {
     .await;
     let status = ipc_timing(&app, "git_status", json!({ "worktree": main_wt }), 20).await;
 
+    eprintln!("perf: eco del agente");
     // Latencia tecla → eco con la UI completa.
     app.click("#new-feature").await;
     app.type_into("#feature-name", "perf").await;
@@ -182,7 +195,15 @@ async fn performance_budgets() {
     std::fs::write(out, serde_json::to_string_pretty(&report).unwrap()).unwrap();
 
     let ms = |v: &Value| v.as_f64().unwrap_or(f64::MAX);
-    assert!(ms(&startup_ms) < 800.0, "arranque {startup_ms}");
+    // En el runner de Linux (xvfb, render por software, sin GPU) el arranque ronda
+    // 2,5 s: allí el límite solo detecta regresiones grandes (fueron 32 s cuando
+    // GTK esperaba al portal de escritorio). El presupuesto real se mide en Windows.
+    let startup_budget = if cfg!(target_os = "linux") {
+        4000.0
+    } else {
+        800.0
+    };
+    assert!(ms(&startup_ms) < startup_budget, "arranque {startup_ms}");
     assert!(ms(&echo["median"]) < 50.0, "eco {echo}");
     assert!(ms(&list_dir["median"]) < 60.0, "list_dir {list_dir}");
 }

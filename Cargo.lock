@@ -1305,6 +1305,7 @@ name = "fake-agent"
 version = "0.4.1"
 dependencies = [
  "gryphus-testkit",
+ "libc",
  "tempfile",
 ]
 

@@ -408,13 +408,31 @@ impl AgentRuntimePort for PtyRuntime {
         w.write_all(bytes).and_then(|_| w.flush()).map_err(io_error)
     }
 
+    /// Un resize al mismo tamaño es la terminal que se reconecta (al volver a un
+    /// agente) y pide su pantalla. En Windows ConPTY la repinta entera. En Unix
+    /// el kernel no avisa si el tamaño no cambia, así que se pasa por una fila
+    /// menos y se vuelve: el programa recibe `SIGWINCH` y se redibuja, como hacen
+    /// los TUI (Claude Code, Codex…). Sin esto la pantalla se perdía cuando el
+    /// scrollback ya solo guardaba los últimos cuadros de un indicador.
     fn resize(&self, agent: AgentId, size: TermSize) -> PortResult<()> {
         let proc = self.get(agent)?;
         let master = lock(&proc.master);
-        match master.as_ref() {
-            Some(m) => m.resize(pty_size(size)).map_err(io_error),
-            None => Ok(()), // ya terminó: no hay nada que redimensionar
+        let Some(m) = master.as_ref() else {
+            return Ok(()); // ya terminó: no hay nada que redimensionar
+        };
+        let target = pty_size(size);
+        if cfg!(unix) && target.rows > 1 {
+            if let Ok(current) = m.get_size() {
+                if current.rows == target.rows && current.cols == target.cols {
+                    let nudge = PtySize {
+                        rows: target.rows - 1,
+                        ..target
+                    };
+                    m.resize(nudge).map_err(io_error)?;
+                }
+            }
         }
+        m.resize(target).map_err(io_error)
     }
 
     fn kill(&self, agent: AgentId) -> PortResult<()> {
