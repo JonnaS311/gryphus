@@ -3,6 +3,22 @@
 Cambios notables de cada versión de Gryphus. Los instaladores están en
 [Releases](https://github.com/JonnaS311/gryphus/releases).
 
+## [0.4.0] - 2026-12-05
+
+### Novedades
+
+- **Actualizaciones automáticas.** Al abrir Gryphus se busca una versión nueva en
+  GitHub Releases y, si la hay, se descarga en segundo plano y se verifica su firma.
+  Un aviso ofrece "Reiniciar para actualizar"; si se ignora, se instala al cerrar la
+  app. Con agentes activos o cambios sin guardar se pide confirmación antes de
+  reiniciar. En Linux solo se actualiza el AppImage (el `.deb` sigue siendo manual).
+  Quien tenga la 0.3.0 o anterior debe instalar esta versión a mano una vez.
+
+### Cambios
+
+- Las versiones `0.x` ya no se publican como pre-release (solo las que llevan
+  sufijo, como `-rc.1`), para que el updater las encuentre.
+
 ## [0.3.0] - 2026-11-22
 
 ### Novedades
@@ -66,6 +82,7 @@ Cambios notables de cada versión de Gryphus. Los instaladores están en
 
 Primera versión pública.
 
+[0.4.0]: https://github.com/JonnaS311/gryphus/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/JonnaS311/gryphus/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/JonnaS311/gryphus/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/JonnaS311/gryphus/releases/tag/v0.1.0
