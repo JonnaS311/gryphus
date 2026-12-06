@@ -355,11 +355,9 @@ async fn editor_tabs_switch_and_close_with_save_prompt() {
     app.click(".cm-content").await;
     app.type_active(&format!("{CTRL}{TAB}{RELEASE}")).await;
     app.wait_css(&format!("{}.active", tab("b.txt"))).await;
-    app.type_active(&format!("{CTRL}{SHIFT}{TAB}{RELEASE}"))
-        .await;
+    app.ctrl_shift_tab().await;
     app.wait_css(&format!("{}.active", tab("a.txt"))).await;
-    app.type_active(&format!("{CTRL}{SHIFT}{TAB}{RELEASE}"))
-        .await;
+    app.ctrl_shift_tab().await;
     app.wait_css(&format!("{}.active", tab("docs/a.txt"))).await;
 
     // Una pestaña sin cambios que no está activa se recarga si cambia en disco.

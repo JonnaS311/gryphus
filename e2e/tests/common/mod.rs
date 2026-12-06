@@ -25,6 +25,38 @@ pub const SHIFT: &str = "\u{E008}";
 pub const RELEASE: &str = "\u{E000}";
 pub const ESCAPE: &str = "\u{E00C}";
 
+/// Modificadores de WebDriver: Shift, Control, Alt, Meta.
+const MODIFIERS: [char; 4] = ['\u{E008}', '\u{E009}', '\u{E00A}', '\u{E03D}'];
+
+/// Traduce cada [`RELEASE`] a volver a enviar los modificadores pulsados.
+///
+/// En "Element Send Keys" un modificador se alterna: el primer CTRL lo pulsa y
+/// el segundo lo suelta. Los dos drivers lo cumplen, pero WebKitWebDriver
+/// (Linux) no entiende `RELEASE`: lo manda como una tecla "Unidentified" y Ctrl
+/// sigue pulsado, así que `{CTRL}a{RELEASE}xy` hacía Ctrl+X y
+/// `{CTRL}{END}{RELEASE}z` hacía Ctrl+Z (ver `e2e/tests/probe.rs`). Al final de
+/// cada llamada ambos sueltan lo que quede pulsado.
+pub fn release_by_toggling(keys: &str) -> String {
+    let mut held: Vec<char> = Vec::new();
+    let mut out = String::with_capacity(keys.len());
+    for c in keys.chars() {
+        if c == '\u{E000}' {
+            out.extend(held.drain(..).rev());
+            continue;
+        }
+        if MODIFIERS.contains(&c) {
+            match held.iter().position(|h| *h == c) {
+                Some(i) => {
+                    held.remove(i);
+                }
+                None => held.push(c),
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
 pub fn enabled() -> bool {
     std::env::var("GRYPHUS_E2E").is_ok_and(|v| v == "1")
 }
@@ -658,25 +690,39 @@ impl App {
             .active_element()
             .await
             .unwrap()
-            .send_keys(keys)
+            .send_keys(&release_by_toggling(keys))
             .await
             .unwrap();
     }
 
-    /// Escribe `text` al final del documento del editor, como el usuario: clic,
-    /// Ctrl+Fin (tecla real) y el texto insertado en el área editable con
-    /// `insertText`, que CodeMirror recibe como entrada del DOM. Con `send_keys`
-    /// WebKitGTK entrega los atajos pero no el texto a un `contenteditable`.
+    /// Ctrl+Shift+Tab. WebKitWebDriver no sabe enviar Shift+Tab (llega como
+    /// "Unidentified"): en Linux se emite el `keydown` que generaría el teclado
+    /// sobre el elemento con foco; en el resto, la tecla real.
+    pub async fn ctrl_shift_tab(&self) {
+        if cfg!(target_os = "linux") {
+            self.record().await;
+            self.script(
+                "const t = document.activeElement || document.body;
+                 for (const type of ['keydown', 'keyup']) {
+                     t.dispatchEvent(new KeyboardEvent(type, {
+                         key: 'Tab', code: 'Tab', ctrlKey: true, shiftKey: true,
+                         bubbles: true, cancelable: true, composed: true }));
+                 }
+                 return null;",
+                vec![],
+            )
+            .await;
+        } else {
+            self.type_active(&format!("{CTRL}{SHIFT}{TAB}{RELEASE}"))
+                .await;
+        }
+    }
+
+    /// Escribe `text` al final del documento del editor: clic, Ctrl+Fin y el texto.
     pub async fn append_in_editor(&self, text: &str) {
         self.click(".cm-content").await;
-        self.type_active(&format!("{CTRL}{END}{RELEASE}")).await;
-        self.script(
-            "const c = document.querySelector('.cm-content');
-             c.focus();
-             return document.execCommand('insertText', false, arguments[0]);",
-            vec![json!(text)],
-        )
-        .await;
+        self.type_active(&format!("{CTRL}{END}{RELEASE}{text}"))
+            .await;
     }
 
     /// Como `wait_text`, pero con el `textContent` del DOM. El texto "renderizado"
