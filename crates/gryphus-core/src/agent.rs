@@ -94,9 +94,14 @@ fn uuid_v4(entropy: u128) -> String {
 
 /// Mismo formato que los ids de OpenCode: `ses_` + 12 hex descendentes en el tiempo
 /// (las más nuevas se listan primero) + 14 caracteres base62.
+///
+/// Los 12 hex son `!(ms * 0x1000 + contador)`, donde el contador de OpenCode cuenta
+/// los ids creados en ese milisegundo y empieza en 1: un id real nunca termina el
+/// bloque en `fff`. Con contador 0 OpenCode Zen trata la sesión como de otro
+/// cliente y rechaza los modelos gratis ("Free usage limit reached").
 fn opencode_session_id(entropy: u128, now_ms: u64) -> String {
     const BASE62: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-    let time = !now_ms.wrapping_mul(0x1000) & 0xFFFF_FFFF_FFFF;
+    let time = !now_ms.wrapping_mul(0x1000).wrapping_add(1) & 0xFFFF_FFFF_FFFF;
     let mut rest = entropy;
     let random: String = (0..14)
         .map(|_| {
@@ -300,12 +305,13 @@ mod tests {
         let uuid = ProviderId::Claude.new_session_id(0, 0).unwrap();
         assert_eq!(uuid, "00000000-0000-4000-8000-000000000000");
 
-        // Casi el mismo instante que un id real de OpenCode (`ses_e06964a9affe…`,
-        // creado a los 1_795_185_816_935 ms): difiere solo en los últimos dígitos.
+        // Mismo instante que un id real de OpenCode (`ses_e06964a9affe…`, creado a
+        // los 1_795_185_816_933 ms): los 12 hex coinciden enteros, contador incluido.
+        // Con `…afff` (contador 0) Zen rechazaba los modelos gratis.
         let ses = ProviderId::OpenCode
-            .new_session_id(12345, 1_795_185_816_935)
+            .new_session_id(12345, 1_795_185_816_933)
             .unwrap();
-        assert!(ses.starts_with("ses_e06964a9"), "{ses}");
+        assert!(ses.starts_with("ses_e06964a9affe"), "{ses}");
         assert_eq!(ses.len(), 4 + 12 + 14);
         assert!(is_valid_session_id(&ses) && is_valid_session_id(&uuid));
 
