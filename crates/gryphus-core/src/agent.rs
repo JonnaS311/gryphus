@@ -16,16 +16,33 @@ pub enum ProviderId {
     OpenCode,
     Claude,
     Codex,
+    /// Antigravity CLI de Google (`agy`).
+    Antigravity,
 }
 
 impl ProviderId {
-    pub const ALL: [ProviderId; 3] = [ProviderId::OpenCode, ProviderId::Claude, ProviderId::Codex];
+    pub const ALL: [ProviderId; 4] = [
+        ProviderId::OpenCode,
+        ProviderId::Claude,
+        ProviderId::Codex,
+        ProviderId::Antigravity,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             ProviderId::OpenCode => "opencode",
             ProviderId::Claude => "claude",
             ProviderId::Codex => "codex",
+            ProviderId::Antigravity => "antigravity",
+        }
+    }
+
+    /// Ejecutable cuando la configuración no dice otro: el id, salvo Antigravity,
+    /// cuyo CLI se instala como `agy`.
+    pub fn default_command(self) -> &'static str {
+        match self {
+            ProviderId::Antigravity => "agy",
+            other => other.as_str(),
         }
     }
 }
@@ -41,13 +58,13 @@ pub enum SessionLaunch<'a> {
 
 impl ProviderId {
     /// Id para una conversación nueva cuando el CLI deja elegirlo al lanzarse
-    /// (Claude: UUID; OpenCode: `ses_…`). Codex no lo permite: su id se descubre
-    /// después en sus archivos de sesión. `entropy` debe ser aleatoria.
+    /// (Claude: UUID; OpenCode: `ses_…`). Codex y Antigravity no lo permiten: su id
+    /// se descubre después en sus archivos. `entropy` debe ser aleatoria.
     pub fn new_session_id(self, entropy: u128, now_ms: u64) -> Option<String> {
         match self {
             ProviderId::Claude => Some(uuid_v4(entropy)),
             ProviderId::OpenCode => Some(opencode_session_id(entropy, now_ms)),
-            ProviderId::Codex => None,
+            ProviderId::Codex | ProviderId::Antigravity => None,
         }
     }
 
@@ -62,6 +79,7 @@ impl ProviderId {
                 &["--session", id]
             }
             (ProviderId::Codex, SessionLaunch::Resume(id)) => &["resume", id],
+            (ProviderId::Antigravity, SessionLaunch::Resume(id)) => &["--conversation", id],
             (_, SessionLaunch::New(_)) => &[],
         };
         args.iter().map(|a| (*a).to_owned()).collect()
@@ -115,7 +133,7 @@ impl fmt::Display for ProviderId {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("proveedor desconocido: {0:?} (usa opencode, claude o codex)")]
+#[error("proveedor desconocido: {0:?} (usa opencode, claude, codex o antigravity)")]
 pub struct UnknownProvider(pub String);
 
 impl FromStr for ProviderId {
@@ -181,9 +199,10 @@ impl AgentStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentSession {
     /// Id de la conversación en el CLI. Claude y OpenCode lo reciben de Gryphus al
-    /// lanzarse; el de Codex se descubre después en sus archivos de sesión.
+    /// lanzarse; el de Codex y el de Antigravity se descubren después en sus archivos.
     pub id: Option<String>,
-    /// Cuándo empezó la conversación (ms Unix): acota la búsqueda de la de Codex.
+    /// Cuándo empezó la conversación (ms Unix): acota la búsqueda de las que no
+    /// eligió Gryphus.
     pub started_ms: u64,
 }
 
@@ -291,6 +310,8 @@ mod tests {
             );
         }
         assert!("gpt".parse::<ProviderId>().is_err());
+        assert_eq!(ProviderId::Antigravity.default_command(), "agy");
+        assert_eq!(ProviderId::Codex.default_command(), "codex");
     }
 
     #[test]
@@ -310,6 +331,7 @@ mod tests {
         assert!(is_valid_session_id(&ses) && is_valid_session_id(&uuid));
 
         assert_eq!(ProviderId::Codex.new_session_id(1, 1), None);
+        assert_eq!(ProviderId::Antigravity.new_session_id(1, 1), None);
         assert!(!is_valid_session_id("../x") && !is_valid_session_id(""));
     }
 
@@ -329,6 +351,11 @@ mod tests {
         assert_eq!(args(ProviderId::OpenCode, Resume("s")), ["--session", "s"]);
         assert_eq!(args(ProviderId::Codex, Resume("c")), ["resume", "c"]);
         assert!(args(ProviderId::Codex, New(None)).is_empty());
+        assert_eq!(
+            args(ProviderId::Antigravity, Resume("a")),
+            ["--conversation", "a"]
+        );
+        assert!(args(ProviderId::Antigravity, New(None)).is_empty());
         assert!(args(ProviderId::Claude, New(None)).is_empty());
     }
 

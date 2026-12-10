@@ -23,7 +23,7 @@
     { "id": "agents", "type": "backend", "label": "gryphus-agents", "sublabel": "PTY + supervisor", "pos": [860, 110], "size": [160, 64] },
     { "id": "git", "type": "backend", "label": "gryphus-git", "sublabel": "gix + git CLI", "pos": [860, 250], "size": [160, 64] },
     { "id": "fs", "type": "backend", "label": "gryphus-fs", "sublabel": "arbol + notify", "pos": [860, 390], "size": [160, 64] },
-    { "id": "clis", "type": "external", "label": "CLIs de agente", "sublabel": "opencode / claude / codex", "pos": [1120, 110], "size": [170, 64] },
+    { "id": "clis", "type": "external", "label": "CLIs de agente", "sublabel": "opencode / claude / codex / agy", "pos": [1120, 110], "size": [170, 64] },
     { "id": "repo", "type": "external", "label": "Repositorio", "sublabel": "worktrees en disco", "pos": [1120, 320], "size": [170, 64] }
   ],
   "boundaries": [

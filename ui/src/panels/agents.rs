@@ -9,7 +9,7 @@ use leptos::task::spawn_local;
 use crate::bridge::dom;
 use crate::ipc;
 use crate::logic;
-use crate::panels::InlineRename;
+use crate::panels::{AgentIcon, InlineRename};
 use crate::store::{MenuTarget, RenameTarget, Store};
 
 /// Píxeles que hay que mover el puntero para que un clic en una cabecera pase a arrastre.
@@ -498,7 +498,6 @@ fn AgentRow(agent: AgentDto) -> impl IntoView {
             }
         });
     };
-    let (class, label) = logic::status_badge(&status);
     let active = status.is_active();
     let stop = move |ev: leptos::ev::MouseEvent| {
         ev.stop_propagation();
@@ -545,7 +544,7 @@ fn AgentRow(agent: AgentDto) -> impl IntoView {
             on:click=move |_| store.select_agent(id, worktree, feature)
             on:contextmenu=move |ev| store.open_menu(&ev, MenuTarget::Agent(id))
         >
-            <span class=format!("dot {class}") title=label.clone()></span>
+            <AgentIcon provider=provider status=status/>
             <Show
                 when=renaming
                 fallback={
@@ -555,8 +554,6 @@ fn AgentRow(agent: AgentDto) -> impl IntoView {
             >
                 <InlineRename initial=name.clone() target=rename_target.clone() on_commit=commit/>
             </Show>
-            <span class="agent-provider muted">{provider}</span>
-            <span class="agent-status muted">{label}</span>
             <span class="actions">
                 {if active {
                     view! { <button class="icon" title="Detener" on:click=stop>"■"</button> }.into_any()

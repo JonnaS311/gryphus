@@ -1,3 +1,4 @@
+mod agent_icon;
 mod agents;
 mod explorer;
 mod finder;
@@ -7,6 +8,7 @@ mod navbar;
 mod new_project;
 mod statusbar;
 
+pub(crate) use agent_icon::AgentIcon;
 pub use agents::AgentsPanel;
 pub use explorer::Explorer;
 pub use finder::FileFinder;

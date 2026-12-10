@@ -8,6 +8,10 @@
 //!   Su id no se puede elegir: se busca la conversación del worktree creada desde
 //!   que se lanzó el agente. La primera línea (`session_meta`) trae id, cwd y fecha.
 //! - **OpenCode**: `--session <id>` retoma o crea; no hace falta buscar nada.
+//! - **Antigravity** (`agy`): `~/.gemini/antigravity-cli/cache/last_conversations.json`
+//!   (documentado) asocia cada carpeta de trabajo con su conversación más reciente, que
+//!   se guarda en `conversations/<id>.db`. Su id tampoco se puede elegir: se toma la
+//!   del worktree si se usó desde que se lanzó el agente.
 
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read};
@@ -34,6 +38,7 @@ pub fn find_session(query: &SessionQuery) -> Option<String> {
         ProviderId::Claude => claude_session(&claude_dir(&query.env)?, query),
         ProviderId::Codex => codex_session(&codex_home(&query.env)?, query),
         ProviderId::OpenCode => query.known.clone(),
+        ProviderId::Antigravity => antigravity_session(&antigravity_dir(&query.env)?, query),
     }
 }
 
@@ -57,6 +62,11 @@ fn claude_dir(env: &[(String, String)]) -> Option<PathBuf> {
 
 fn codex_home(env: &[(String, String)]) -> Option<PathBuf> {
     env_path(env, "CODEX_HOME").or_else(|| Some(home(env)?.join(".codex")))
+}
+
+/// `agy` no documenta ninguna variable que mueva su carpeta de datos.
+fn antigravity_dir(env: &[(String, String)]) -> Option<PathBuf> {
+    Some(home(env)?.join(".gemini").join("antigravity-cli"))
 }
 
 /// Se busca en todas las carpetas de `projects`: la codificación de la ruta del
@@ -99,6 +109,36 @@ pub(crate) fn codex_session(home: &Path, query: &SessionQuery) -> Option<String>
         })
         .min()
         .map(|(_, id)| id)
+}
+
+/// Solo se conoce la conversación más reciente de cada carpeta: con dos agentes
+/// Antigravity en el mismo worktree, el que se lanzó primero se queda con la que
+/// esté registrada al buscar y el otro empieza una nueva al relanzarse.
+pub(crate) fn antigravity_session(dir: &Path, query: &SessionQuery) -> Option<String> {
+    let db = |id: &str| dir.join("conversations").join(format!("{id}.db"));
+    if let Some(id) = query.known.as_deref() {
+        // Borrada (`agy conversations clean`): `--conversation` fallaría.
+        return db(id).is_file().then(|| id.to_owned());
+    }
+    let text = fs::read_to_string(dir.join("cache").join("last_conversations.json")).ok()?;
+    let latest: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&text).ok()?;
+    let id = latest
+        .iter()
+        .find(|(workspace, _)| same_dir(Path::new(workspace), &query.cwd))?
+        .1
+        .as_str()?;
+    if !is_valid_session_id(id) || query.exclude.iter().any(|e| e == id) {
+        return None;
+    }
+    // Con SQLite en modo WAL lo último escrito puede estar aún en `<id>.db-wal`.
+    let db = db(id);
+    let wal = db.with_extension("db-wal");
+    let used = [modified_ms(&db), modified_ms(&wal)]
+        .into_iter()
+        .flatten()
+        .max()?;
+    // Sin usarse desde el lanzamiento es una conversación anterior del worktree.
+    (used >= query.since_ms.saturating_sub(CLOCK_SLACK_MS)).then(|| id.to_owned())
 }
 
 /// `rollout-*.jsonl` bajo `sessions/AAAA/MM/DD`.
@@ -313,6 +353,87 @@ mod tests {
         assert_eq!(find_session(&q), None);
     }
 
+    fn home_env(dir: &Path) -> Vec<(String, String)> {
+        let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        vec![(key.to_owned(), dir.to_string_lossy().into_owned())]
+    }
+
+    fn set_modified_ms(file: &Path, ms: u64) {
+        let t = UNIX_EPOCH + std::time::Duration::from_millis(ms);
+        File::options()
+            .write(true)
+            .open(file)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+
+    #[test]
+    fn antigravity_session_is_the_latest_of_the_worktree_if_used_since_launch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(".gemini").join("antigravity-cli");
+        let wt = tmp.path().join("wt");
+        let other = tmp.path().join("otro");
+        fs::create_dir_all(dir.join("cache")).unwrap();
+        fs::create_dir_all(dir.join("conversations")).unwrap();
+        fs::create_dir_all(&wt).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        let latest =
+            serde_json::json!({ other.to_string_lossy(): "ajena", wt.to_string_lossy(): "mia" });
+        fs::write(
+            dir.join("cache/last_conversations.json"),
+            latest.to_string(),
+        )
+        .unwrap();
+        let db = dir.join("conversations/mia.db");
+        fs::write(&db, "").unwrap();
+        fs::write(dir.join("conversations/ajena.db"), "").unwrap();
+
+        // Por `find_session`: la carpeta de datos sale del HOME del entorno.
+        let mut q = query(ProviderId::Antigravity, &wt);
+        q.env = home_env(tmp.path());
+        q.since_ms = 10_000_000;
+        set_modified_ms(&db, 10_000_500);
+        assert_eq!(find_session(&q).as_deref(), Some("mia"));
+
+        q.exclude = vec!["mia".into()];
+        assert_eq!(find_session(&q), None, "es de otro agente");
+        q.exclude.clear();
+
+        set_modified_ms(&db, 5_000_000);
+        assert_eq!(find_session(&q), None, "anterior al lanzamiento");
+        // Lo último escrito sigue en el WAL de SQLite.
+        let wal = dir.join("conversations/mia.db-wal");
+        fs::write(&wal, "").unwrap();
+        set_modified_ms(&wal, 10_000_500);
+        assert_eq!(find_session(&q).as_deref(), Some("mia"));
+
+        q.known = Some("ajena".into());
+        assert_eq!(find_session(&q).as_deref(), Some("ajena"));
+        q.known = Some("borrada".into());
+        assert_eq!(find_session(&q), None);
+    }
+
+    #[test]
+    fn antigravity_ignores_unusable_ids_and_missing_index() {
+        let tmp = tempfile::tempdir().unwrap();
+        let wt = tmp.path().join("wt");
+        fs::create_dir_all(tmp.path().join("cache")).unwrap();
+        fs::create_dir_all(&wt).unwrap();
+        let q = query(ProviderId::Antigravity, &wt);
+        assert_eq!(antigravity_session(tmp.path(), &q), None, "sin índice");
+
+        let latest = serde_json::json!({ wt.to_string_lossy(): "../../etc" });
+        fs::write(
+            tmp.path().join("cache/last_conversations.json"),
+            latest.to_string(),
+        )
+        .unwrap();
+        assert_eq!(antigravity_session(tmp.path(), &q), None);
+        fs::write(tmp.path().join("cache/last_conversations.json"), "basura").unwrap();
+        assert_eq!(antigravity_session(tmp.path(), &q), None);
+    }
+
     #[test]
     fn storage_dirs_follow_the_provider_env() {
         let env = vec![
@@ -321,5 +442,9 @@ mod tests {
         ];
         assert_eq!(claude_dir(&env), Some(PathBuf::from("/c")));
         assert_eq!(codex_home(&env), Some(PathBuf::from("/x")));
+        assert_eq!(
+            antigravity_dir(&home_env(Path::new("/h"))),
+            Some(PathBuf::from("/h/.gemini/antigravity-cli"))
+        );
     }
 }

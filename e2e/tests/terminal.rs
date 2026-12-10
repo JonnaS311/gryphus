@@ -46,7 +46,7 @@ async fn launch_agent(app: &App, feature: &str) -> String {
         .find(|i| !before.contains(i))
         .expect("agente nuevo");
     app.wait_css(&format!("{}.selected", agent(&id))).await;
-    app.wait_text(&format!("{} .agent-status", agent(&id)), "activo")
+    app.wait_css(&format!("{} .agent-icon.running", agent(&id)))
         .await;
     id
 }

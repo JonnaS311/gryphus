@@ -1,6 +1,6 @@
 # Gryphus — Documentación
 
-Gryphus es un entorno de desarrollo de agentes (opencode, Claude Code, Codex) construido con **Rust + Tauri**. Tiene dos objetivos: **simplicidad** y **eficiencia**.
+Gryphus es un entorno de desarrollo de agentes (opencode, Claude Code, Codex, Antigravity) construido con **Rust + Tauri**. Tiene dos objetivos: **simplicidad** y **eficiencia**.
 
 > Estado: **implementado** (hitos 0–10 del [roadmap](roadmap.md)). Esta carpeta sigue siendo la fuente de verdad del diseño.
 
