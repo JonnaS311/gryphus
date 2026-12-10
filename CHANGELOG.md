@@ -3,6 +3,17 @@
 Cambios notables de cada versión de Gryphus. Los instaladores están en
 [Releases](https://github.com/JonnaS311/gryphus/releases).
 
+## [Sin publicar]
+
+### Novedades
+
+- **Nueva identidad visual.** El símbolo *ala de ramas* reemplaza a la G: tres ramas
+  de git que salen de un mismo origen y forman el ala del grifo (un repositorio, varios
+  worktrees). Es el ícono de la app en Windows, macOS (ahora con la retícula del Dock,
+  del mismo tamaño que los demás íconos) y Linux, y aparece en la barra superior y en
+  la pantalla de bienvenida. Los íconos se regeneran desde los SVG de `docs/brand/`
+  con `swift docs/brand/render-icons.swift`.
+
 ## [0.4.1] - 2026-12-06
 
 ### Mejoras
