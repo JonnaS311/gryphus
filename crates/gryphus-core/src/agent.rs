@@ -16,16 +16,33 @@ pub enum ProviderId {
     OpenCode,
     Claude,
     Codex,
+    /// Antigravity CLI de Google (`agy`).
+    Antigravity,
 }
 
 impl ProviderId {
-    pub const ALL: [ProviderId; 3] = [ProviderId::OpenCode, ProviderId::Claude, ProviderId::Codex];
+    pub const ALL: [ProviderId; 4] = [
+        ProviderId::OpenCode,
+        ProviderId::Claude,
+        ProviderId::Codex,
+        ProviderId::Antigravity,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             ProviderId::OpenCode => "opencode",
             ProviderId::Claude => "claude",
             ProviderId::Codex => "codex",
+            ProviderId::Antigravity => "antigravity",
+        }
+    }
+
+    /// Ejecutable cuando la configuración no dice otro: el id, salvo Antigravity,
+    /// cuyo CLI se instala como `agy`.
+    pub fn default_command(self) -> &'static str {
+        match self {
+            ProviderId::Antigravity => "agy",
+            other => other.as_str(),
         }
     }
 }
@@ -41,13 +58,13 @@ pub enum SessionLaunch<'a> {
 
 impl ProviderId {
     /// Id para una conversación nueva cuando el CLI deja elegirlo al lanzarse
-    /// (Claude: UUID; OpenCode: `ses_…`). Codex no lo permite: su id se descubre
-    /// después en sus archivos de sesión. `entropy` debe ser aleatoria.
+    /// (Claude: UUID; OpenCode: `ses_…`). Codex y Antigravity no lo permiten: su id
+    /// se descubre después en sus archivos. `entropy` debe ser aleatoria.
     pub fn new_session_id(self, entropy: u128, now_ms: u64) -> Option<String> {
         match self {
             ProviderId::Claude => Some(uuid_v4(entropy)),
             ProviderId::OpenCode => Some(opencode_session_id(entropy, now_ms)),
-            ProviderId::Codex => None,
+            ProviderId::Codex | ProviderId::Antigravity => None,
         }
     }
 
@@ -62,6 +79,7 @@ impl ProviderId {
                 &["--session", id]
             }
             (ProviderId::Codex, SessionLaunch::Resume(id)) => &["resume", id],
+            (ProviderId::Antigravity, SessionLaunch::Resume(id)) => &["--conversation", id],
             (_, SessionLaunch::New(_)) => &[],
         };
         args.iter().map(|a| (*a).to_owned()).collect()
@@ -94,9 +112,14 @@ fn uuid_v4(entropy: u128) -> String {
 
 /// Mismo formato que los ids de OpenCode: `ses_` + 12 hex descendentes en el tiempo
 /// (las más nuevas se listan primero) + 14 caracteres base62.
+///
+/// Los 12 hex son `!(ms * 0x1000 + contador)`, donde el contador de OpenCode cuenta
+/// los ids creados en ese milisegundo y empieza en 1: un id real nunca termina el
+/// bloque en `fff`. Con contador 0 OpenCode Zen trata la sesión como de otro
+/// cliente y rechaza los modelos gratis ("Free usage limit reached").
 fn opencode_session_id(entropy: u128, now_ms: u64) -> String {
     const BASE62: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-    let time = !now_ms.wrapping_mul(0x1000) & 0xFFFF_FFFF_FFFF;
+    let time = !now_ms.wrapping_mul(0x1000).wrapping_add(1) & 0xFFFF_FFFF_FFFF;
     let mut rest = entropy;
     let random: String = (0..14)
         .map(|_| {
@@ -115,7 +138,7 @@ impl fmt::Display for ProviderId {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("proveedor desconocido: {0:?} (usa opencode, claude o codex)")]
+#[error("proveedor desconocido: {0:?} (usa opencode, claude, codex o antigravity)")]
 pub struct UnknownProvider(pub String);
 
 impl FromStr for ProviderId {
@@ -181,9 +204,10 @@ impl AgentStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentSession {
     /// Id de la conversación en el CLI. Claude y OpenCode lo reciben de Gryphus al
-    /// lanzarse; el de Codex se descubre después en sus archivos de sesión.
+    /// lanzarse; el de Codex y el de Antigravity se descubren después en sus archivos.
     pub id: Option<String>,
-    /// Cuándo empezó la conversación (ms Unix): acota la búsqueda de la de Codex.
+    /// Cuándo empezó la conversación (ms Unix): acota la búsqueda de las que no
+    /// eligió Gryphus.
     pub started_ms: u64,
 }
 
@@ -291,6 +315,8 @@ mod tests {
             );
         }
         assert!("gpt".parse::<ProviderId>().is_err());
+        assert_eq!(ProviderId::Antigravity.default_command(), "agy");
+        assert_eq!(ProviderId::Codex.default_command(), "codex");
     }
 
     #[test]
@@ -300,16 +326,18 @@ mod tests {
         let uuid = ProviderId::Claude.new_session_id(0, 0).unwrap();
         assert_eq!(uuid, "00000000-0000-4000-8000-000000000000");
 
-        // Casi el mismo instante que un id real de OpenCode (`ses_e06964a9affe…`,
-        // creado a los 1_795_185_816_935 ms): difiere solo en los últimos dígitos.
+        // Mismo instante que un id real de OpenCode (`ses_e06964a9affe…`, creado a
+        // los 1_795_185_816_933 ms): los 12 hex coinciden enteros, contador incluido.
+        // Con `…afff` (contador 0) Zen rechazaba los modelos gratis.
         let ses = ProviderId::OpenCode
-            .new_session_id(12345, 1_795_185_816_935)
+            .new_session_id(12345, 1_795_185_816_933)
             .unwrap();
-        assert!(ses.starts_with("ses_e06964a9"), "{ses}");
+        assert!(ses.starts_with("ses_e06964a9affe"), "{ses}");
         assert_eq!(ses.len(), 4 + 12 + 14);
         assert!(is_valid_session_id(&ses) && is_valid_session_id(&uuid));
 
         assert_eq!(ProviderId::Codex.new_session_id(1, 1), None);
+        assert_eq!(ProviderId::Antigravity.new_session_id(1, 1), None);
         assert!(!is_valid_session_id("../x") && !is_valid_session_id(""));
     }
 
@@ -329,6 +357,11 @@ mod tests {
         assert_eq!(args(ProviderId::OpenCode, Resume("s")), ["--session", "s"]);
         assert_eq!(args(ProviderId::Codex, Resume("c")), ["resume", "c"]);
         assert!(args(ProviderId::Codex, New(None)).is_empty());
+        assert_eq!(
+            args(ProviderId::Antigravity, Resume("a")),
+            ["--conversation", "a"]
+        );
+        assert!(args(ProviderId::Antigravity, New(None)).is_empty());
         assert!(args(ProviderId::Claude, New(None)).is_empty());
     }
 

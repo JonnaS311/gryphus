@@ -142,7 +142,7 @@ fn free_port() -> u16 {
         .expect("puerto libre")
 }
 
-/// Repo temporal + directorio de datos con los tres proveedores apuntando a fake-agent.
+/// Repo temporal + directorio de datos con todos los proveedores apuntando a fake-agent.
 pub struct Fixture {
     pub repo: TempRepo,
     pub data: PathBuf,
@@ -156,7 +156,7 @@ impl Fixture {
         let data = repo.base().join("appdata");
         std::fs::create_dir_all(&data).unwrap();
         let bin = fake_agent_bin();
-        let config: String = ["opencode", "claude", "codex"]
+        let config: String = ["opencode", "claude", "codex", "antigravity"]
             .iter()
             .map(|p| format!("[agents.{p}]\ncommand = '{}'\n\n", bin.display()))
             .collect();
@@ -454,7 +454,7 @@ impl App {
     /// Texto del primer elemento que cumple `css` (vacío si no existe). Se lee el
     /// `textContent` del DOM, no el texto "renderizado" de WebDriver: WebKitGTK
     /// devuelve vacío en elementos recortados (`overflow: hidden`, elipsis), como
-    /// el estado o el nombre de un agente.
+    /// el nombre de un agente.
     pub async fn text(&self, css: &str) -> String {
         self.script(
             "const e = document.querySelector(arguments[0]); return e ? e.textContent : '';",

@@ -43,7 +43,7 @@ impl Default for Config {
         Self {
             agents: ProviderId::ALL
                 .into_iter()
-                .map(|p| (p, ProviderConfig::with_command(p.as_str())))
+                .map(|p| (p, ProviderConfig::with_command(p.default_command())))
                 .collect(),
             worktrees_dir: None,
         }
@@ -80,11 +80,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_config_has_the_three_providers() {
+    fn default_config_has_every_provider() {
         let cfg = Config::default();
         for p in ProviderId::ALL {
-            assert_eq!(cfg.provider(p).unwrap().command, p.as_str());
+            assert_eq!(cfg.provider(p).unwrap().command, p.default_command());
         }
+        assert_eq!(
+            cfg.provider(ProviderId::Antigravity).unwrap().command,
+            "agy"
+        );
     }
 
     #[test]

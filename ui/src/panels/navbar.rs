@@ -5,6 +5,7 @@ use leptos::task::spawn_local;
 
 use crate::bridge::dom;
 use crate::layout::SearchKey;
+use crate::panels::logo::Logo;
 use crate::panels::new_project::NewProjectDialog;
 use crate::settings::{
     clamp_size, Settings, INITIAL_AGENTS, MONO_FONTS, SIZE_MAX, SIZE_MIN, UI_FONTS,
@@ -67,7 +68,10 @@ pub fn Navbar() -> impl IntoView {
 
     view! {
         <nav class="navbar">
-            <span class="brand">"Gryphus"</span>
+            <span class="brand">
+                <Logo small=true />
+                "Gryphus"
+            </span>
             <div class="nav-menu">
                 <button
                     id="nav-project"

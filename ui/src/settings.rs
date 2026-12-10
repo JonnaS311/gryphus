@@ -39,7 +39,16 @@ pub const INITIAL_AGENTS: &[(&str, &str)] = &[
     ("claude", "Claude Code"),
     ("codex", "Codex"),
     ("opencode", "OpenCode"),
+    ("antigravity", "Antigravity"),
 ];
+
+/// Nombre legible de un proveedor (`claude` → `Claude Code`); el id si no se conoce.
+pub fn provider_label(id: &str) -> &str {
+    INITIAL_AGENTS
+        .iter()
+        .find(|(p, _)| !p.is_empty() && *p == id)
+        .map_or(id, |(_, label)| label)
+}
 
 pub const SIZE_MIN: u8 = 10;
 pub const SIZE_MAX: u8 = 24;
@@ -149,6 +158,14 @@ mod tests {
         assert_eq!(Settings::parse(&s.serialize()), s);
         assert_eq!(s.initial_agent(), Some("codex"));
         assert_eq!(Settings::default().initial_agent(), None);
+    }
+
+    #[test]
+    fn providers_have_readable_labels() {
+        assert_eq!(provider_label("claude"), "Claude Code");
+        assert_eq!(provider_label("antigravity"), "Antigravity");
+        assert_eq!(provider_label("otro"), "otro");
+        assert_eq!(provider_label(""), "");
     }
 
     #[test]

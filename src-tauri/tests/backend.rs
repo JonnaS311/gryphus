@@ -37,9 +37,9 @@ impl Env {
         let data = repo.base().join("appdata");
         let config = data.join("config.toml");
         std::fs::create_dir_all(&data).unwrap();
-        // Los tres proveedores apuntan a fake-agent (TOML con cadenas literales).
+        // Todos los proveedores apuntan a fake-agent (TOML con cadenas literales).
         let bin = fake_agent_bin();
-        let toml: String = ["opencode", "claude", "codex"]
+        let toml: String = ["opencode", "claude", "codex", "antigravity"]
             .iter()
             .map(|p| format!("[agents.{p}]\ncommand = '{}'\n\n", bin.display()))
             .collect();

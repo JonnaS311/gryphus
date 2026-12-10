@@ -30,7 +30,8 @@ ui/
 │  ├─ perf.rs       performance.mark (medición del arranque)
    │  └─ dialog.rs     confirm()
    ├─ panels/          agents.rs (izquierda), explorer.rs (derecha), statusbar.rs,
-   │                   navbar.rs (menú Proyecto), new_project.rs, finder.rs (Ctrl+G)
+   │                   navbar.rs (menú Proyecto), new_project.rs, finder.rs (Ctrl+G),
+   │                   logo.rs (símbolo de Gryphus, ver docs/brand)
    └─ views/           main_view.rs, terminal.rs (agente), editor.rs, diff.rs,
                        publish.rs (panel de publicación del diff), shell.rs (vista
                        Terminal: consolas del sistema), welcome.rs
@@ -52,6 +53,8 @@ Reglas (verificadas por `tools/arch-guard`):
 | Sin proyecto | `Welcome` (diálogo nativo, ruta escrita o Nuevo proyecto) | `pick_folder`, `open_project`, `create_project` |
 | Arriba | `Navbar`: menú **Proyecto** (Nuevo proyecto…, Abrir proyecto…, Buscar archivo…, Cerrar proyecto) y Configuración | `create_project`, `pick_folder`, `open_project`, `close_project` |
 | Encima | `FileFinder` (Ctrl+G) | `list_files` |
+
+**Fila de un agente:** el icono de su proveedor (Claude, OpenCode, Codex o Antigravity; `panels/agent_icon.rs`) hace de indicador de estado: verde activo, gris detenido o terminado, amarillo al arrancar y rojo si falló. El proveedor y el estado se leen en su tooltip; la fila solo muestra el nombre y las acciones.
 
 **Worktree activo:** el del agente seleccionado o el que se elija en el panel izquierdo. El explorador, el diff y la barra de estado lo siguen.
 

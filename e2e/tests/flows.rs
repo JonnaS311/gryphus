@@ -116,9 +116,10 @@ async fn feature_agent_editor_and_diff() {
     // 7. Detener → detenido; reiniciar → activo.
     app.click("#tab-agente").await;
     app.click(r#".agent button[title="Detener"]"#).await;
-    app.wait_text(".agent .agent-status", "detenido").await;
+    app.wait_css(r#".agent .agent-icon.exited[title$="detenido"]"#)
+        .await;
     app.click(r#".agent button[title="Reiniciar"]"#).await;
-    app.wait_text(".agent .agent-status", "activo").await;
+    app.wait_css(".agent .agent-icon.running").await;
     app.wait_terminal("fake-agent ready").await;
 
     // 8. Borrar con el agente activo: su consola se cierra sola y la feature se borra
@@ -166,7 +167,7 @@ async fn state_persists_across_restarts() {
     let second = App::start(&fx).await;
     second.wait_css(".shell").await;
     second.wait_css(feature).await;
-    second.wait_text(".agent .agent-status", "activo").await;
+    second.wait_css(".agent .agent-icon.running").await;
     second.screenshot("06-reabierto").await;
     second.quit().await;
 }
@@ -270,10 +271,10 @@ async fn initial_agent_from_settings() {
     set_initial("claude").await;
     create("auto").await;
     let agent = r#".feature[data-feature="auto"] .agent"#;
-    app.wait_text(&format!("{agent} .agent-provider"), "claude")
-        .await;
-    app.wait_text(&format!("{agent} .agent-status"), "activo")
-        .await;
+    app.wait_css(&format!(
+        r#"{agent} .agent-icon.running[data-provider="claude"]"#
+    ))
+    .await;
     app.wait_terminal("fake-agent ready").await;
     app.screenshot("09-agente-inicial").await;
 

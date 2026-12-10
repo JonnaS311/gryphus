@@ -15,7 +15,7 @@ Todo el desarrollo es **orientado a pruebas (TDD)**: primero la prueba que falla
 | Pegamento JS | `ui/js/test` | Decodificador del formato binario de salida | `node --test` | ms |
 | E2E | `e2e/` | App real (WebView) completa, flujos de usuario | Rust + `fantoccini` + `tauri-driver` | s |
 
-Estado actual: **512 pruebas** en `cargo test --workspace`, todas en verde. Incluyen las 26 e2e, que sin `GRYPHUS_E2E=1` se cuentan pero no hacen nada. Aparte hay 17 pruebas de JS. Las pruebas de componentes con `wasm-bindgen-test` previstas al inicio se sustituyeron por e2e contra la app real (ver [ui.md](architecture/ui.md#pruebas)).
+Estado actual: **515 pruebas** en `cargo test --workspace`, todas en verde. Incluyen las 26 e2e, que sin `GRYPHUS_E2E=1` se cuentan pero no hacen nada. Aparte hay 17 pruebas de JS. Las pruebas de componentes con `wasm-bindgen-test` previstas al inicio se sustituyeron por e2e contra la app real (ver [ui.md](architecture/ui.md#pruebas)).
 
 ## Pruebas de contrato
 
@@ -138,7 +138,7 @@ Las e2e ya detectaron un fallo real: el explorador colapsaba las carpetas abiert
 - `cargo clippy -D warnings` y `cargo fmt --check` (incluye la UI, `--target wasm32-unknown-unknown`).
 - Otra guardia comprueba que `wasm-bindgen`/`js-sys`/`web-sys` solo se importan en `ui/src/bridge/`.
 - El contrato IPC no necesita comprobación aparte: `gryphus-ipc` es compartido y cualquier cambio incompatible falla al compilar.
-- Benchmarks (`criterion`) de status, diff y throughput PTY; CI falla con regresiones > 20 % respecto a la línea base.
+- Benchmarks (`criterion`) de `status`, `diff_head` y `list_worktrees` en `crates/gryphus-git/benches/status.rs`. **Todavía no corren en CI** ni tienen línea base: ver el punto 4 de [Pendiente](#pendiente-huecos-a-nivel-de-sistema).
 
 ## Cobertura
 
@@ -167,6 +167,92 @@ Si añades lógica testeable, ponla en un módulo que cuente para la cobertura (
 
 Un cambio está terminado cuando:
 1. Tiene pruebas que fallaban antes del cambio.
-2. Pasa toda la suite local (`cargo test --workspace` y `wasm-pack test --headless` en `ui/`) y `cargo cov` (≥ 85 % de líneas).
+2. Pasa toda la suite local (`cargo test --workspace` y `npm test` en `ui/js`) y `cargo cov` (≥ 85 % de líneas).
 3. Si toca un flujo de usuario, tiene o actualiza un e2e.
 4. Si cambia la arquitectura o el IPC, actualiza `docs/` (y el diagrama) en el mismo commit.
+
+## Pendiente: huecos a nivel de sistema
+
+Revisión del 2026-12-10. Lo anterior cubre bien el código propio y su integración con git, el disco y el PTY en los tres sistemas. Esta sección recoge lo que **no** está cubierto a nivel de sistema y queda por implementar, en fases ordenadas por impacto frente a costo. Al cerrar un punto, descríbelo en la sección que le corresponda y quítalo de aquí.
+
+### Fallos que llegaron a `main`
+
+Cinco de los ocho commits `fix` de la historia salieron de huecos de sistema, no de lógica sin probar:
+
+| Fallo | Por qué ninguna prueba lo vio | Punto |
+|---|---|---|
+| La pantalla del agente no se redibujaba al reconectar en Linux y macOS (SIGWINCH) | La e2e de la terminal suponía el repintado de ConPTY (Windows) y en macOS no hay e2e | 6 |
+| Ids de sesión de OpenCode con los modelos gratis de Zen | Todas las pruebas usan `fake-agent`: ningún CLI real se ejecuta | 5 |
+| Reborde negro en la terminal al subir a xterm 6 (dos commits) | Llegó con una actualización de dependencia y no había comprobación visual | 8 |
+| Bucle de eventos del vigilante en Linux y archivos perdidos en carpetas nuevas | Comportamiento propio de cada sistema ante cambios externos | 7 |
+| Worktrees borrados a mano al crear y eliminar features | Cambios hechos fuera de la app | 7 |
+
+### Fase 1: control de entrada (barato, mayor impacto)
+
+**1. `main` y los releases no exigen pruebas.** La regla `main_ruleset` del repo está desactivada: CI informa pero no bloquea, así que se puede fusionar o hacer push a `main` con CI en rojo. `release.yml` no corre pruebas ni mira el CI del commit del tag. Compila en release (con LTO) instaladores que ninguna prueba ejecuta, y el de macOS Intel se compila desde arm64 y no se ejecuta nunca.
+
+- [ ] Activar la regla con PR obligatorio y, como checks requeridos, `check` en los tres sistemas y las cinco suites `e2e`. Requiere permisos de administrador del repo.
+- [ ] En `release.yml`, antes de crear el borrador: fallar si el commit del tag no tiene CI verde.
+- [ ] Prueba de humo de cada instalador antes de publicar: arrancar el binario empaquetado con `GRYPHUS_STARTUP_LOG` y esperar la línea `ui_ready`. El de macOS Intel, en un runner Intel si GitHub lo ofrece o con Rosetta (`arch -x86_64`).
+
+**2. Datos escritos por versiones anteriores.**
+
+- El JSON de proyecto no lleva versión de formato. Si no se puede leer o viola invariantes, `Session::open` falla entera (`load_project(&id)?` en `crates/gryphus-app/src/session.rs`). Si una versión renombra un campo, quien actualice no podrá abrir su proyecto.
+- `ProviderConfig` usa `deny_unknown_fields`: si una versión quita o renombra un campo de proveedor, los `config.toml` existentes que lo tengan dejan de cargar, y con ellos cualquier proyecto.
+- Ninguna prueba carga archivos escritos por una versión anterior, y el flujo del updater (de la versión anterior a la nueva, con firma y `latest.json`) no se prueba.
+
+Qué implementar:
+
+- [ ] Campo de versión de formato en el JSON de proyecto, con migraciones explícitas en `gryphus-store`.
+- [ ] Archivos de muestra por versión publicada en `crates/gryphus-store/tests/fixtures/<versión>/` (un proyecto con features y agentes, y un `config.toml`) que siempre deben cargar. Empezar por la 0.4.1.
+- [ ] Si el archivo de un proyecto no se puede leer: guardar una copia (`<id>.json.bak`) y abrir el proyecto vacío con un aviso, en lugar de fallar.
+- [ ] Al quitar o renombrar un campo de `ProviderConfig`, aceptar el nombre viejo (`#[serde(alias = …)]`) al menos durante una versión.
+- [ ] En `release.yml`, comprobar que `latest.json` existe, apunta a los instaladores subidos y su firma valida con la clave pública del updater.
+
+**3. El bundle de JS versionado no se verifica.** `ui/vendor/gryphus-js.js` se genera con `npm run build` en `ui/js` y se sube al repo, pero CI no lo regenera. Un PR de Dependabot que sube xterm o CodeMirror pasa CI sin cambiar lo que ejecuta la app, y un cambio en `ui/js/src` sin regenerar el bundle llega a las e2e con el código viejo.
+
+- [ ] En CI (en un solo sistema): `npm ci && npm run build` en `ui/js`, y fallar si `git diff --exit-code ui/vendor` muestra cambios.
+
+**4. Benchmarks fuera de CI.** Los benchmarks de git no corren en CI ni tienen línea base, aunque el hito 10 de [roadmap.md](roadmap.md) lo da por hecho. No hay benchmark de throughput del PTY. Los presupuestos de `e2e/tests/perf.rs` sí corren, pero solo en Linux y con umbrales absolutos.
+
+- [ ] Benchmark de throughput del PTY junto a los de git.
+- [ ] Job de CI que compare con la línea base de `main` (por ejemplo, con `critcmp`) y falle con regresiones de más del 20 %. Los runners compartidos son ruidosos: usar varias muestras o un umbral por benchmark.
+
+### Fase 2: los huecos que ya causaron fallos
+
+**5. Los CLIs reales nunca se ejecutan.** Gryphus depende de detalles de Claude Code, OpenCode y Codex que cambian sin aviso: los flags (`--session-id`, `--resume`), dónde guarda cada uno sus sesiones (`crates/gryphus-agents/src/sessions.rs`), la tecla de pegar imagen y cómo redibujan al cambiar el tamaño. Todas las pruebas usan `fake-agent`.
+
+- [ ] Suite opcional con `GRYPHUS_REAL_CLI=1` (como `GRYPHUS_E2E`), para correr en local y en un job nocturno o manual con los CLIs instalados. Por proveedor: los flags que pasa Gryphus siguen apareciendo en `--help`; `find_session` encuentra una sesión creada con el id que genera Gryphus; `--resume` la retoma. Sin enviar mensajes al modelo cuando el CLI lo permita.
+- [ ] Mostrar en la salida la versión probada de cada CLI, para saber con cuál se rompió.
+
+**6. macOS y Windows sin e2e en CI.** Las e2e solo corren en Linux, pero el PTY (ConPTY frente a Unix), el vigilante de archivos y el WebView cambian en cada sistema. En macOS no hay driver de WKWebView. En Windows las e2e pasan en local, pero en CI no abrían la sesión WebDriver ([#6](https://github.com/JonnaS311/gryphus/issues/6)).
+
+- [ ] Retomar el job `e2e` en `windows-latest`, al menos con `flows` y `terminal`.
+- [ ] Prueba de humo en macOS sin WebDriver: arrancar la app con un proyecto temporal y la config de `fake-agent`, esperar `ui_ready` en `GRYPHUS_STARTUP_LOG` y comprobar que el agente arranca (por ejemplo, porque escribe un archivo en su worktree).
+
+**7. Cambios externos, concurrencia y cierres bruscos.** Las pruebas preparan el estado y después solo Gryphus lo toca. En uso real, los agentes y el usuario cambian el repo mientras Gryphus lo lee.
+
+- [ ] Casos en `src-tauri/tests/backend.rs` con adaptadores reales:
+  - borrar el worktree de un agente en marcha;
+  - mantener ocupado `.git/index.lock` mientras se piden el estado o el diff;
+  - dejar la carpeta de datos sin permiso de escritura;
+  - cambios masivos en disco para el vigilante: carpetas anidadas que se crean y se borran, `git checkout` a otra rama, un `npm install`.
+- [ ] Matar la app con SIGKILL durante un guardado y con agentes activos: el JSON del proyecto sigue siendo válido y no quedan procesos de agentes huérfanos.
+
+### Fase 3: fallos difíciles de ver
+
+**8. Regresiones visuales al actualizar dependencias.** `terminal_has_no_black_border` comprueba los estilos calculados de la terminal. Nada parecido cubre el editor, el diff ni los paneles, que también cambian al subir xterm, CodeMirror o el WebView.
+
+- [ ] Comprobar estilos calculados (fondos, bordes, desbordes, elementos que tapan a otros) en las vistas principales, con el patrón de `terminal_has_no_black_border`. Es más estable que comparar capturas, que varían con las fuentes de cada runner.
+
+**9. Uso prolongado y a escala.** Las pruebas usan uno o dos agentes durante segundos. En uso real hay más de diez agentes abiertos durante días, y al abrir un proyecto Gryphus relanza todos los que estaban activos (`for agent in reopen` en `session.rs`).
+
+- [ ] Prueba nocturna: diez agentes `fake-agent` con salida continua durante 30 minutos. La memoria de Gryphus (medida con `memory_mb` de `e2e/tests/perf.rs`) no debe crecer de forma sostenida.
+- [ ] Reabrir un proyecto con diez agentes activos: tiempo hasta `ui_ready` y memoria dentro de presupuesto.
+- [ ] Vigilante de archivos y `git status` en un repo grande (decenas de miles de archivos, con `node_modules` ignorado) dentro de los [presupuestos de rendimiento](architecture/overview.md#presupuestos-de-rendimiento-objetivos-medibles).
+
+**10. Entradas raras, eficacia de las pruebas y dependencias.** `proptest` solo se usa en `gryphus-core` (rutas, nombres e invariantes). El 85 % de cobertura mide qué líneas se ejecutan, no si las aserciones detectan errores. Y nada en CI bloquea una dependencia con una vulnerabilidad conocida.
+
+- [ ] Pruebas con entradas generadas para el flujo de salida de la terminal (trozos partidos en cualquier byte, UTF-8 cortado a la mitad, secuencias ANSI incompletas; `ui/js/test/stream.test.mjs` solo tiene casos fijos) y para el análisis de la salida de git con nombres raros (unicode, espacios, comillas, saltos de línea).
+- [ ] `cargo-mutants` cada semana sobre `gryphus-core` y `gryphus-app`, revisando los mutantes que sobreviven.
+- [ ] `cargo-deny` en CI: vulnerabilidades conocidas, licencias y origen de las dependencias.

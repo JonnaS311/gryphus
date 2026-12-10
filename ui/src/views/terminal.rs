@@ -8,6 +8,8 @@ use leptos::task::spawn_local;
 use crate::bridge::xterm::{Terminal, TerminalKind};
 use crate::ipc;
 use crate::logic;
+use crate::panels::AgentIcon;
+use crate::settings;
 use crate::store::{FileDrop, Store};
 
 #[component]
@@ -131,8 +133,13 @@ pub fn AgentTerminal() -> impl IntoView {
                 .agents
                 .iter()
                 .find(|a| Some(a.id) == store.selected_agent.get())?;
-            let (class, label) = logic::status_badge(&agent.status);
-            Some((format!("{} · {}", agent.name, agent.provider), class, label))
+            let (_, label) = logic::status_badge(&agent.status);
+            Some((
+                agent.name.clone(),
+                agent.provider.clone(),
+                agent.status.clone(),
+                label,
+            ))
         })
     };
 
@@ -140,10 +147,11 @@ pub fn AgentTerminal() -> impl IntoView {
         <div class="view-header">
             {move || {
                 title()
-                    .map(|(name, class, label)| {
+                    .map(|(name, provider, status, label)| {
+                        let provider_name = settings::provider_label(&provider).to_owned();
                         view! {
-                            <span class=format!("dot {class}")></span>
-                            <span>{name}</span>
+                            <AgentIcon provider status/>
+                            <span>{format!("{name} · {provider_name}")}</span>
                             <span class="muted">{label}</span>
                         }
                     })

@@ -345,7 +345,12 @@ mod tests {
             .collect();
         assert_eq!(
             available,
-            [("opencode", false), ("claude", true), ("codex", false)]
+            [
+                ("opencode", false),
+                ("claude", true),
+                ("codex", false),
+                ("antigravity", false)
+            ]
         );
     }
 

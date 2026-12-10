@@ -20,7 +20,7 @@
     "targets": "all",
     "category": "DeveloperTool",
     "shortDescription": "Entorno de desarrollo de agentes de código",
-    "longDescription": "Gryphus organiza agentes de código (opencode, Claude Code, Codex) por feature, cada uno en su propio worktree de git, con terminal, editor y diff integrados.",
+    "longDescription": "Gryphus organiza agentes de código (opencode, Claude Code, Codex, Antigravity) por feature, cada uno en su propio worktree de git, con terminal, editor y diff integrados.",
     "copyright": "Copyright (c) 2026 Jonnathan Sotelo. Licencia MIT.",
     "license": "MIT",
     "homepage": "https://github.com/JonnaS311/gryphus",
