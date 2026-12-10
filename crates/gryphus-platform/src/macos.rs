@@ -114,6 +114,10 @@ impl Platform for MacOs {
     fn thread_tuning(&self) -> Arc<dyn ThreadTuning> {
         Arc::new(MacQos)
     }
+
+    fn shells(&self, probe: &dyn crate::ShellProbe) -> Vec<crate::Shell> {
+        crate::shells::unix_shells(probe, true)
+    }
 }
 
 /// Clases QoS de macOS que usa Gryphus (valores de `qos_class_t`, `<sys/qos.h>`).

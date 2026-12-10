@@ -1,15 +1,17 @@
 //! [`FakeGit`]: modelo en memoria de un repo con commits, branches y worktrees.
 //!
 //! Simplificaciones (no afectan al contrato): sin índice (todo cambio es
-//! `staged: false`), sin remotos, y el diff de cada archivo es un único hunk.
+//! `staged: false`), como mucho un remoto (`origin`, ver [`FakeGit::add_remote`])
+//! y el diff de cada archivo es un único hunk.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use gryphus_core::ports::{
-    Branch, Diff, DiffBase, DiffLine, FileDiff, FileState, FileStatus, GitPort, Hunk, NewWorktree,
-    PortError, PortErrorKind, PortResult, RepoInfo, WorktreeInfo,
+    Branch, CommitRequest, CommitSummary, Diff, DiffBase, DiffLine, FileDiff, FileState,
+    FileStatus, GitPort, Hunk, NewWorktree, PortError, PortErrorKind, PortResult, PushOutcome,
+    RepoInfo, WorktreeInfo,
 };
 use gryphus_core::{BranchName, RelPath};
 
@@ -20,6 +22,15 @@ type Tree = BTreeMap<RelPath, String>;
 struct Commit {
     parent: Option<usize>,
     tree: Tree,
+    subject: String,
+}
+
+/// El remoto `origin`.
+struct Remote {
+    url: String,
+    branches: BTreeMap<BranchName, usize>,
+    /// `origin/HEAD`, si el "clon" lo registró.
+    head: Option<BranchName>,
 }
 
 struct Wt {
@@ -40,6 +51,9 @@ struct State {
     worktrees: Vec<Wt>,
     /// Repos creados con `init_repo` (el fake solo modela el de `root`).
     created: BTreeSet<PathBuf>,
+    remote: Option<Remote>,
+    /// Branch local → branch del remoto que sigue.
+    upstreams: BTreeMap<BranchName, BranchName>,
 }
 
 pub struct FakeGit {
@@ -58,6 +72,7 @@ impl FakeGit {
                 commits: vec![Commit {
                     parent: None,
                     tree: Tree::new(),
+                    subject: "init".to_owned(),
                 }],
                 branches: BTreeMap::from([(main.clone(), 0)]),
                 worktrees: vec![Wt {
@@ -69,6 +84,8 @@ impl FakeGit {
                     vanished: false,
                 }],
                 created: BTreeSet::new(),
+                remote: None,
+                upstreams: BTreeMap::new(),
             }),
             fail: FailSwitch::default(),
         }
@@ -96,19 +113,53 @@ impl FakeGit {
     }
 
     /// Equivale a `git add -A && git commit`.
-    pub fn commit_all(&self, worktree: &Path, _message: &str) {
+    pub fn commit_all(&self, worktree: &Path, message: &str) {
         let mut s = lock(&self.state);
         let idx = s.wt_index(worktree).expect("worktree desconocido");
-        let parent = s.worktrees[idx].head;
         let tree = s.worktrees[idx].files.clone();
+        s.record_commit(idx, tree, message);
+    }
+
+    /// Añade el remoto `origin` (vacío) con esa URL.
+    pub fn add_remote(&self, url: &str) {
+        lock(&self.state).remote = Some(Remote {
+            url: url.to_owned(),
+            branches: BTreeMap::new(),
+            head: None,
+        });
+    }
+
+    /// Publica `branch_name` en `origin` y fija `origin/HEAD` a ella (lo que
+    /// registra `git clone`).
+    pub fn set_remote_head(&self, branch_name: &str) {
+        let mut s = lock(&self.state);
+        let b = branch(branch_name);
+        let tip = s.branches.get(&b).copied().expect("branch local");
+        if let Some(r) = s.remote.as_mut() {
+            r.branches.insert(b.clone(), tip);
+            r.head = Some(b);
+        }
+    }
+
+    /// Simula que otra persona publica un commit en `origin/<branch>`: el siguiente
+    /// push de esa branch se rechaza hasta traerlo.
+    pub fn push_from_elsewhere(&self, branch_name: &str) {
+        let mut s = lock(&self.state);
+        let b = branch(branch_name);
+        let tip = s
+            .remote
+            .as_ref()
+            .and_then(|r| r.branches.get(&b).copied())
+            .expect("la branch no está en el remoto");
+        let tree = s.commits[tip].tree.clone();
         s.commits.push(Commit {
-            parent: Some(parent),
+            parent: Some(tip),
             tree,
+            subject: "commit de otra persona".to_owned(),
         });
         let id = s.commits.len() - 1;
-        s.worktrees[idx].head = id;
-        if let Some(b) = s.worktrees[idx].branch.clone() {
-            s.branches.insert(b, id);
+        if let Some(r) = s.remote.as_mut() {
+            r.branches.insert(b, id);
         }
     }
 
@@ -138,6 +189,10 @@ fn rel_path(rel: &str) -> RelPath {
 
 fn oid(commit: usize) -> String {
     format!("{commit:040x}")
+}
+
+fn short_oid(commit: usize) -> String {
+    format!("{commit:07x}")
 }
 
 impl State {
@@ -197,6 +252,31 @@ impl State {
         out
     }
 
+    /// Crea un commit con `tree` sobre el HEAD del worktree y avanza su branch.
+    fn record_commit(&mut self, idx: usize, tree: Tree, message: &str) -> usize {
+        let parent = self.worktrees[idx].head;
+        self.commits.push(Commit {
+            parent: Some(parent),
+            tree,
+            subject: message.lines().next().unwrap_or_default().to_owned(),
+        });
+        let id = self.commits.len() - 1;
+        self.worktrees[idx].head = id;
+        if let Some(b) = self.worktrees[idx].branch.clone() {
+            self.branches.insert(b, id);
+        }
+        id
+    }
+
+    /// Commits alcanzables desde `a` que no lo son desde `b`.
+    fn only_in(&self, a: usize, b: usize) -> Vec<usize> {
+        let of_b: HashSet<usize> = self.ancestors(b).into_iter().collect();
+        self.ancestors(a)
+            .into_iter()
+            .filter(|c| !of_b.contains(c))
+            .collect()
+    }
+
     fn merge_base(&self, a: usize, b: usize) -> usize {
         let of_a: HashSet<usize> = self.ancestors(a).into_iter().collect();
         self.ancestors(b)
@@ -236,17 +316,43 @@ impl GitPort for FakeGit {
         self.fail.check()?;
         let s = lock(&self.state);
         s.check_root(root)?;
-        Ok(s.branches
-            .keys()
-            .map(|name| Branch {
-                name: name.clone(),
-                is_remote: false,
+        let mut out: Vec<Branch> = s
+            .branches
+            .iter()
+            .map(|(name, &tip)| {
+                let tracked = s.upstreams.get(name).and_then(|up| {
+                    let remote_tip = *s.remote.as_ref()?.branches.get(up)?;
+                    Some((up, remote_tip))
+                });
+                let (upstream, ahead, behind) = match tracked {
+                    Some((up, remote_tip)) => (
+                        Some(format!("origin/{up}")),
+                        s.only_in(tip, remote_tip).len() as u32,
+                        s.only_in(remote_tip, tip).len() as u32,
+                    ),
+                    None => (None, 0, 0),
+                };
+                Branch {
+                    name: name.clone(),
+                    is_remote: false,
+                    upstream,
+                    ahead,
+                    behind,
+                    checked_out: s.worktrees.iter().any(|w| w.branch.as_ref() == Some(name)),
+                }
+            })
+            .collect();
+        if let Some(remote) = &s.remote {
+            out.extend(remote.branches.keys().map(|name| Branch {
+                name: branch(&format!("origin/{name}")),
+                is_remote: true,
                 upstream: None,
                 ahead: 0,
                 behind: 0,
-                checked_out: s.worktrees.iter().any(|w| w.branch.as_ref() == Some(name)),
-            })
-            .collect())
+                checked_out: false,
+            }));
+        }
+        Ok(out)
     }
 
     fn list_worktrees(&self, root: &Path) -> PortResult<Vec<WorktreeInfo>> {
@@ -428,6 +534,127 @@ impl GitPort for FakeGit {
             })
             .collect();
         Ok(Diff { files })
+    }
+
+    fn commit(&self, worktree: &Path, req: &CommitRequest) -> PortResult<CommitSummary> {
+        self.fail.check()?;
+        if req.message.trim().is_empty() {
+            return err(
+                PortErrorKind::InvalidInput,
+                "el mensaje del commit está vacío",
+            );
+        }
+        let mut s = lock(&self.state);
+        s.wt(worktree)?;
+        let idx = s.wt_index(worktree)?;
+        let wt = &s.worktrees[idx];
+        let head_tree = &s.commits[wt.head].tree;
+        let tree = match &req.paths {
+            None => wt.files.clone(),
+            Some(paths) if paths.is_empty() => {
+                return err(
+                    PortErrorKind::InvalidInput,
+                    "no hay archivos seleccionados para el commit",
+                )
+            }
+            Some(paths) => {
+                let mut tree = head_tree.clone();
+                for path in paths {
+                    match (wt.files.get(path), head_tree.contains_key(path)) {
+                        (Some(content), _) => {
+                            tree.insert(path.clone(), content.clone());
+                        }
+                        (None, true) => {
+                            tree.remove(path);
+                        }
+                        (None, false) => {
+                            return err(
+                                PortErrorKind::Conflict,
+                                format!("pathspec '{path}' did not match any file(s) known to git"),
+                            )
+                        }
+                    }
+                }
+                tree
+            }
+        };
+        if &tree == head_tree {
+            return err(PortErrorKind::Conflict, "nothing to commit");
+        }
+        let id = s.record_commit(idx, tree, req.message.trim_end());
+        Ok(CommitSummary {
+            oid: short_oid(id),
+            subject: s.commits[id].subject.clone(),
+        })
+    }
+
+    fn push(&self, worktree: &Path) -> PortResult<PushOutcome> {
+        self.fail.check()?;
+        let mut s = lock(&self.state);
+        let wt = s.wt(worktree)?;
+        let (Some(name), head) = (wt.branch.clone(), wt.head) else {
+            return err(
+                PortErrorKind::InvalidInput,
+                "HEAD está desacoplado: no hay una branch que publicar",
+            );
+        };
+        let Some(remote_tip) = s.remote.as_ref().map(|r| r.branches.get(&name).copied()) else {
+            return err(PortErrorKind::NotFound, "no hay un remoto al que publicar");
+        };
+        if let Some(tip) = remote_tip {
+            if !s.ancestors(head).contains(&tip) {
+                return err(
+                    PortErrorKind::Conflict,
+                    format!("! [rejected] {name} -> {name} (fetch first)"),
+                );
+            }
+        }
+        let set_upstream = !s.upstreams.contains_key(&name);
+        if let Some(r) = s.remote.as_mut() {
+            r.branches.insert(name.clone(), head);
+        }
+        s.upstreams.insert(name.clone(), name.clone());
+        Ok(PushOutcome {
+            remote: "origin".to_owned(),
+            branch: name,
+            set_upstream,
+        })
+    }
+
+    fn log_since(
+        &self,
+        worktree: &Path,
+        base: &BranchName,
+        limit: usize,
+    ) -> PortResult<Vec<CommitSummary>> {
+        self.fail.check()?;
+        let s = lock(&self.state);
+        let wt = s.wt(worktree)?;
+        let Some(&base_tip) = s.branches.get(base) else {
+            return err(PortErrorKind::NotFound, format!("unknown revision {base}"));
+        };
+        Ok(s.only_in(wt.head, base_tip)
+            .into_iter()
+            .take(limit)
+            .map(|c| CommitSummary {
+                oid: short_oid(c),
+                subject: s.commits[c].subject.clone(),
+            })
+            .collect())
+    }
+
+    fn default_branch(&self, root: &Path) -> PortResult<Option<BranchName>> {
+        self.fail.check()?;
+        let s = lock(&self.state);
+        s.check_root(root)?;
+        Ok(s.remote.as_ref().and_then(|r| r.head.clone()))
+    }
+
+    fn remote_url(&self, worktree: &Path) -> PortResult<Option<String>> {
+        self.fail.check()?;
+        let s = lock(&self.state);
+        s.wt(worktree)?;
+        Ok(s.remote.as_ref().map(|r| r.url.clone()))
     }
 }
 

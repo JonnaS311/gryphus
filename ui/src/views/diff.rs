@@ -1,15 +1,17 @@
 //! Diff del worktree activo: cambios sin commit o todo lo hecho desde el
-//! merge-base con la branch principal. Un agente se revisa por su worktree.
+//! merge-base con la rama base. Un agente se revisa por su worktree.
 //!
-//! - A la izquierda, los archivos en un árbol de carpetas como el de GitHub
-//!   (`diff_tree`); el diff se muestra en ese mismo orden.
+//! - A la izquierda, el panel de publicación (`views::publish`: rama, commit,
+//!   push y pull request) y los archivos en un árbol de carpetas como el de
+//!   GitHub (`diff_tree`), con casillas para elegir qué entra en el commit; el
+//!   diff se muestra en ese mismo orden.
 //! - Ctrl+F (⌘F) abre una barra para buscar texto en el diff (`find`): Enter y
 //!   Mayús+Enter recorren los aciertos, Esc la cierra.
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use gryphus_ipc::{DiffDto, FileDiffDto, HunkDto, LineKindDto};
+use gryphus_ipc::{BranchStatusDto, DiffDto, FileDiffDto, HunkDto, LineKindDto};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -22,7 +24,13 @@ use crate::icons;
 use crate::ipc;
 use crate::layout::{CenterView, SearchKey};
 use crate::logic;
+use crate::publish::{self, Check, PrLookup};
 use crate::store::{OpenFile, Store};
+
+use super::publish::{BranchCard, CommitBox, DiffMode, PrDialog, PublishCtx};
+
+/// Commits de la rama que envía el backend como mucho (`BRANCH_COMMITS_SHOWN`).
+const BRANCH_COMMITS_LIMIT: usize = 20;
 
 /// `id` del campo de búsqueda (para darle el foco con Ctrl+F).
 const FIND_INPUT: &str = "diff-find-input";
@@ -46,7 +54,6 @@ struct DiffFind {
 pub fn DiffView() -> impl IntoView {
     let store = expect_context::<Store>();
     let (diff, set_diff) = signal(None::<DiffDto>);
-    let (from_main, set_from_main) = signal(false);
     let (selected, set_selected) = signal(None::<String>);
     let main_branch = move || {
         store.project.with(|p| {
@@ -56,16 +63,146 @@ pub fn DiffView() -> impl IntoView {
         })
     };
 
-    // Solo se aplica la respuesta de la petición más reciente: si no, un diff lento
-    // de otro worktree (o de la otra base) podía quedarse en pantalla.
-    let req = StoredValue::new(0u64);
+    let mode = RwSignal::new(DiffMode::Changes);
+    let branch = RwSignal::new(None::<BranchStatusDto>);
+    let changed_paths = Memo::new(move |_| {
+        if mode.get() != DiffMode::Changes {
+            return Vec::new();
+        }
+        diff.with(|d| {
+            d.as_ref()
+                .map(|d| d.files.iter().map(|f| f.path.clone()).collect())
+                .unwrap_or_default()
+        })
+    });
+    let ctx = PublishCtx {
+        base_choice: RwSignal::new(None),
+        branch,
+        pr: RwSignal::new(PrLookup::Unknown),
+        pr_tick: RwSignal::new(0),
+        excluded: RwSignal::new(HashSet::new()),
+        paths: changed_paths,
+        notice: RwSignal::new(None),
+        busy: RwSignal::new(false),
+        dialog: RwSignal::new(false),
+    };
+    provide_context(ctx);
+
     // Memo: reorganizar las columnas sin mostrar u ocultar el diff no lo recarga.
     let shown = Memo::new(move |_| store.center.with(|c| c.is_visible(CenterView::Diff)));
+
+    // Otro worktree: su selección, avisos y PR no son los de este.
+    Effect::new(move |prev: Option<Option<u64>>| {
+        let wt = store.active_worktree.get();
+        if prev.is_some_and(|p| p != wt) {
+            ctx.excluded.set(HashSet::new());
+            ctx.notice.set(None);
+            ctx.pr.set(PrLookup::Unknown);
+            ctx.dialog.set(false);
+            ctx.base_choice.set(None);
+            // Hasta que llegue el suyo, no mostrar la rama del worktree anterior.
+            branch.set(None);
+        }
+        wt
+    });
+
+    // Estado de la rama: con cada cambio de git, de worktree o de base.
+    let branch_req = StoredValue::new(0u64);
     Effect::new(move |_| {
         store.git_tick.track();
         let visible = shown.get();
         let worktree = store.active_worktree.get();
-        let base = if from_main.get() { main_branch() } else { None };
+        let base = ctx.base_choice.get();
+        let (true, Some(worktree)) = (visible, worktree) else {
+            return;
+        };
+        branch_req.update_value(|n| *n += 1);
+        let mine = branch_req.get_value();
+        spawn_local(async move {
+            let res = ipc::branch_status(worktree, base).await;
+            if branch_req.try_get_value() != Some(mine) {
+                return;
+            }
+            // Un fallo aquí no tapa el diff: la tarjeta simplemente no aparece. Solo
+            // se repinta si cambió (con un agente escribiendo llega a cada momento y
+            // cerraría el desplegable de la base).
+            let next = res.ok();
+            if branch.try_with_untracked(|b| *b != next) == Some(true) {
+                branch.set(next);
+            }
+        });
+    });
+
+    // Pull request: solo de ramas publicadas y sin repetirlo en cada cambio de git
+    // (pregunta a GitHub por la red).
+    let pr_key = Memo::new(move |_| {
+        if !shown.get() {
+            return None;
+        }
+        let wt = store.active_worktree.get()?;
+        branch.with(|b| {
+            let b = b.as_ref()?;
+            let name = b.branch.clone()?;
+            Some((wt, name, b.has_remote && b.upstream.is_some()))
+        })
+    });
+    let pr_req = StoredValue::new(0u64);
+    Effect::new(move |_| {
+        ctx.pr_tick.track();
+        let Some((worktree, _, published)) = pr_key.get() else {
+            return;
+        };
+        pr_req.update_value(|n| *n += 1);
+        let mine = pr_req.get_value();
+        if !published {
+            ctx.pr.set(PrLookup::None);
+            return;
+        }
+        spawn_local(async move {
+            let res = ipc::pull_request(worktree).await;
+            if pr_req.try_get_value() != Some(mine) {
+                return;
+            }
+            let lookup = match res {
+                Ok(Some(pr)) => PrLookup::Found(pr),
+                Ok(None) => PrLookup::None,
+                Err(e) => PrLookup::Unavailable(e.message),
+            };
+            if ctx.pr.try_with_untracked(|pr| *pr != lookup) == Some(true) {
+                ctx.pr.set(lookup);
+            }
+        });
+    });
+
+    // Al volver a la app (p. ej. tras fusionar la PR en el navegador) se vuelve a
+    // preguntar: así aparece "Archivar feature" sin cambiar de worktree.
+    let _focus = window_event_listener(leptos::ev::focus, move |_| {
+        if pr_key.with_untracked(|k| k.as_ref().is_some_and(|(_, _, published)| *published)) {
+            ctx.pr_tick.update(|t| *t += 1);
+        }
+    });
+
+    // Base del modo "toda la rama": la elegida, la por defecto del repo o la del
+    // worktree principal. `Memo`: recargar el estado de la rama no recarga el diff.
+    let branch_base = Memo::new(move |_| {
+        ctx.base_choice
+            .get()
+            .or_else(|| branch.with(|b| b.as_ref().and_then(|b| b.base.clone())))
+            .or_else(main_branch)
+    });
+
+    // Solo se aplica la respuesta de la petición más reciente: si no, un diff lento
+    // de otro worktree (o de la otra base) podía quedarse en pantalla.
+    let req = StoredValue::new(0u64);
+    let loaded = RwSignal::new(false);
+    Effect::new(move |_| {
+        store.git_tick.track();
+        let visible = shown.get();
+        let worktree = store.active_worktree.get();
+        let base = match mode.get() {
+            DiffMode::Changes => None,
+            DiffMode::Branch => branch_base.get(),
+        };
         let (true, Some(worktree)) = (visible, worktree) else {
             return;
         };
@@ -76,6 +213,7 @@ pub fn DiffView() -> impl IntoView {
             if req.try_get_value() != Some(mine) {
                 return;
             }
+            let _ = loaded.try_set(true);
             match res {
                 Ok(d) => {
                     let _ = set_diff.try_set(Some(d));
@@ -114,6 +252,7 @@ pub fn DiffView() -> impl IntoView {
                 .unwrap_or_default()
         })
     };
+    let file_count = Memo::new(move |_| diff.with(|d| d.as_ref().map_or(0, |d| d.files.len())));
 
     // ── Búsqueda ────────────────────────────────────────────────────────────
     let find_open = RwSignal::new(false);
@@ -195,6 +334,7 @@ pub fn DiffView() -> impl IntoView {
         if store.view.get_untracked() != CenterView::Diff
             || store.confirm.with_untracked(Option::is_some)
             || store.finder_open.get_untracked()
+            || ctx.dialog.get_untracked()
             || dom::search_key(&ev) != Some(SearchKey::InView)
         {
             return;
@@ -210,82 +350,192 @@ pub fn DiffView() -> impl IntoView {
     };
     let mac = dom::is_mac();
 
+    // ── Contadores del selector y casilla "todos" ──────────────────────────
+    let changes_count = Memo::new(move |_| store.status.with(Vec::len));
+    let commits_label = Memo::new(move |_| {
+        branch.with(|b| {
+            b.as_ref()
+                .filter(|b| b.branch.is_some() && b.branch != b.base)
+                .map(|b| publish::commit_count_label(b.commits.len(), BRANCH_COMMITS_LIMIT))
+        })
+    });
+    let selected_count = Memo::new(move |_| {
+        changed_paths.with(|all| ctx.excluded.with(|ex| publish::selected_count(all, ex)))
+    });
+    let has_files = Memo::new(move |_| file_count.get() > 0);
+    let checkable = Memo::new(move |_| mode.get() == DiffMode::Changes && has_files.get());
+    let toggle_all = move |ev: leptos::ev::Event| {
+        let on = event_target_checked(&ev);
+        if on {
+            ctx.excluded.set(HashSet::new());
+        } else {
+            ctx.excluded
+                .set(changed_paths.get_untracked().into_iter().collect());
+        }
+    };
+    let base_label = move || branch_base.get().unwrap_or_else(|| "main".into());
+
     view! {
-        <div class="view-header">
-            <button
-                class="toggle"
-                class:on=move || !from_main.get()
-                on:click=move |_| set_from_main.set(false)
-            >
-                "Sin commit"
-            </button>
-            <button
-                id="diff-from-main"
-                class="toggle"
-                class:on=move || from_main.get()
-                on:click=move |_| set_from_main.set(true)
-            >
-                {move || format!("Desde {}", main_branch().unwrap_or_else(|| "main".into()))}
-            </button>
+        <div class="view-header diff-header">
+            <div class="segmented" role="tablist" aria-label="Qué comparar">
+                <button
+                    id="diff-changes"
+                    role="tab"
+                    class:on=move || mode.get() == DiffMode::Changes
+                    aria-selected=move || (mode.get() == DiffMode::Changes).to_string()
+                    title="Lo que aún no tiene commit: lo que entraría en el próximo commit"
+                    on:click=move |_| mode.set(DiffMode::Changes)
+                >
+                    "Sin commit"
+                    <span class="count">{move || changes_count.get()}</span>
+                </button>
+                <button
+                    id="diff-from-main"
+                    role="tab"
+                    class:on=move || mode.get() == DiffMode::Branch
+                    aria-selected=move || (mode.get() == DiffMode::Branch).to_string()
+                    title=move || format!("Todo lo que la rama cambia respecto a {}", base_label())
+                    on:click=move |_| mode.set(DiffMode::Branch)
+                >
+                    {move || format!("Desde {}", base_label())}
+                    {move || commits_label.get().map(|c| view! { <span class="count">{c}</span> })}
+                </button>
+            </div>
             <span class="spacer"></span>
-            <span class="muted">
+            <span class="muted diff-file-count">
                 {move || {
-                    diff.with(|d| d.as_ref().map(|d| format!("{} archivos", d.files.len())))
+                    loaded
+                        .get()
+                        .then(|| match file_count.get() {
+                            1 => "1 archivo".to_owned(),
+                            n => format!("{n} archivos"),
+                        })
                 }}
             </span>
             <button
                 id="diff-find"
-                class="toggle"
+                class="icon find-toggle"
                 class:on=move || find_open.get()
                 title=format!("Buscar en el diff ({})", SearchKey::InView.label(mac))
+                aria-label="Buscar en el diff"
                 on:click=move |_| if find_open.get_untracked() { close_find() } else { open_find() }
             >
-                "Buscar"
+                {search_icon()}
             </button>
         </div>
         <div class="diff-body">
-            <nav class="diff-files" aria-label="Archivos modificados">
-                {move || {
-                    let rows = tree.get();
-                    let shown: Vec<TreeRow> = collapsed
-                        .with(|c| diff_tree::visible(&rows, c).into_iter().cloned().collect());
-                    shown
-                        .into_iter()
-                        .map(|row| match row {
-                            TreeRow::Dir { path, label, depth } => {
-                                view! { <TreeDirRow path label depth collapsed/> }.into_any()
-                            }
-                            TreeRow::File { index, name, depth } => {
-                                // Solo ruta y contadores: clonar el archivo copiaría todos sus hunks.
-                                let entry = diff
-                                    .with(|d| {
-                                        d.as_ref()
-                                            .and_then(|d| d.files.get(index))
-                                            .map(|f| (f.path.clone(), logic::diff_counts(f)))
-                                    });
-                                entry
-                                    .map(|(path, counts)| {
-                                        view! {
-                                            <TreeFileRow path counts name depth selected set_selected/>
-                                        }
-                                    })
-                                    .into_any()
-                            }
-                        })
-                        .collect_view()
-                }}
-            </nav>
+            <aside class="diff-side">
+                <BranchCard/>
+                <Show when=move || checkable.get()>
+                    <CommitBox/>
+                </Show>
+                <Show when=move || has_files.get()>
+                    <div class="diff-side-title">
+                        <Show when=move || checkable.get()>
+                            <input
+                                id="diff-check-all"
+                                type="checkbox"
+                                class="diff-check"
+                                title="Marcar o desmarcar todos"
+                                prop:checked=move || selected_count.get() == file_count.get()
+                                prop:indeterminate=move || {
+                                    let n = selected_count.get();
+                                    n > 0 && n < file_count.get()
+                                }
+                                on:change=toggle_all
+                            />
+                        </Show>
+                        <span>"Archivos"</span>
+                        <span class="spacer"></span>
+                        <span class="muted" id="diff-selected-count">
+                            {move || {
+                                if checkable.get() {
+                                    format!("{} de {}", selected_count.get(), file_count.get())
+                                } else {
+                                    file_count.get().to_string()
+                                }
+                            }}
+                        </span>
+                    </div>
+                </Show>
+                <nav class="diff-files" aria-label="Archivos modificados">
+                    {move || {
+                        let rows = tree.get();
+                        let shown: Vec<TreeRow> = collapsed
+                            .with(|c| diff_tree::visible(&rows, c).into_iter().cloned().collect());
+                        shown
+                            .into_iter()
+                            .map(|row| match row {
+                                TreeRow::Dir { path, label, depth } => {
+                                    view! { <TreeDirRow path label depth collapsed checkable/> }.into_any()
+                                }
+                                TreeRow::File { index, name, depth } => {
+                                    // Solo ruta y contadores: clonar el archivo copiaría todos sus hunks.
+                                    let entry = diff
+                                        .with(|d| {
+                                            d.as_ref()
+                                                .and_then(|d| d.files.get(index))
+                                                .map(|f| (f.path.clone(), logic::diff_counts(f)))
+                                        });
+                                    entry
+                                        .map(|(path, counts)| {
+                                            view! {
+                                                <TreeFileRow path counts name depth selected set_selected checkable/>
+                                            }
+                                        })
+                                        .into_any()
+                                }
+                            })
+                            .collect_view()
+                    }}
+                </nav>
+            </aside>
             <div class="diff">
                 {move || {
                     let files = files_in_order();
-                    if files.is_empty() {
-                        view! { <p class="hint">"Sin cambios."</p> }.into_any()
-                    } else {
-                        files
+                    if !files.is_empty() {
+                        return files
                             .into_iter()
                             .map(|file| view! { <DiffFile file/> })
                             .collect_view()
-                            .into_any()
+                            .into_any();
+                    }
+                    if !loaded.get() {
+                        return ().into_any();
+                    }
+                    if store.active_worktree.with(Option::is_none) {
+                        return empty_state(
+                            "·",
+                            "Nada que mostrar",
+                            "Selecciona una feature o un worktree para ver sus cambios.".into(),
+                            None,
+                        );
+                    }
+                    match mode.get() {
+                        DiffMode::Changes => {
+                            let detail = branch
+                                .with(|b| b.as_ref().map(publish::sync_text))
+                                .unwrap_or_default();
+                            let has_branch_commits = branch
+                                .with(|b| b.as_ref().is_some_and(|b| !b.commits.is_empty()));
+                            empty_state(
+                                "✓",
+                                "Todo está commiteado",
+                                detail,
+                                has_branch_commits.then(|| {
+                                    (
+                                        format!("Ver los cambios de la rama desde {}", base_label()),
+                                        Callback::new(move |()| mode.set(DiffMode::Branch)),
+                                    )
+                                }),
+                            )
+                        }
+                        DiffMode::Branch => empty_state(
+                            "≡",
+                            "Sin diferencias",
+                            format!("La rama no cambia nada respecto a {}.", base_label()),
+                            None,
+                        ),
                     }
                 }}
             </div>
@@ -339,18 +589,61 @@ pub fn DiffView() -> impl IntoView {
                 </div>
             </Show>
         </div>
+        <Show when=move || ctx.dialog.get()>
+            <PrDialog/>
+        </Show>
     }
 }
 
-/// Carpeta del árbol: clic para contraerla o expandirla.
+/// Estado vacío del diff: icono, título, explicación y, si hay, una acción.
+fn empty_state(
+    icon: &'static str,
+    title: &'static str,
+    detail: String,
+    action: Option<(String, Callback<()>)>,
+) -> AnyView {
+    view! {
+        <div class="diff-empty">
+            <div class="empty-card">
+                <div class="empty-icon" aria-hidden="true">{icon}</div>
+                <h3 id="diff-empty-title">{title}</h3>
+                {(!detail.is_empty()).then(|| view! { <p class="muted">{detail}</p> })}
+                {action
+                    .map(|(label, run)| {
+                        view! {
+                            <button class="link" id="diff-empty-action" on:click=move |_| run.run(())>
+                                {label}
+                            </button>
+                        }
+                    })}
+            </div>
+        </div>
+    }
+    .into_any()
+}
+
+/// Lupa (trazo con `currentColor`, ver `.glyph`).
+fn search_icon() -> impl IntoView {
+    view! {
+        <svg class="glyph" viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="7" cy="7" r="4.5"></circle>
+            <path d="M10.5 10.5L14 14"></path>
+        </svg>
+    }
+}
+
+/// Carpeta del árbol: clic para contraerla o expandirla; su casilla marca o
+/// desmarca todos sus archivos para el commit.
 #[component]
 fn TreeDirRow(
     path: String,
     label: String,
     depth: usize,
     collapsed: RwSignal<HashSet<String>>,
+    checkable: Memo<bool>,
 ) -> impl IntoView {
     let store = expect_context::<Store>();
+    let ctx = expect_context::<PublishCtx>();
     let data_dir = path.clone();
     let path = StoredValue::new(path);
     let is_open = move || path.with_value(|p| collapsed.with(|c| !c.contains(p)));
@@ -364,9 +657,17 @@ fn TreeDirRow(
             }
         })
     };
+    let check = Memo::new(move |_| {
+        path.with_value(|dir| {
+            ctx.paths
+                .with(|all| ctx.excluded.with(|ex| publish::dir_check(all, ex, dir)))
+        })
+    });
     view! {
-        <button
+        <div
             class="diff-tree-dir"
+            role="button"
+            tabindex="0"
             title=title
             data-dir=data_dir
             style=format!("--depth: {depth}")
@@ -374,6 +675,24 @@ fn TreeDirRow(
             on:click=toggle
         >
             <span class="chev">{move || if is_open() { "▾" } else { "▸" }}</span>
+            <Show when=move || checkable.get()>
+                <input
+                    type="checkbox"
+                    class="diff-check"
+                    title="Incluir la carpeta en el commit"
+                    prop:checked=move || check.get() != Check::None
+                    prop:indeterminate=move || check.get() == Check::Some
+                    on:click=|ev| ev.stop_propagation()
+                    on:change=move |_| {
+                        path.with_value(|dir| {
+                            ctx.paths
+                                .with_untracked(|all| {
+                                    ctx.excluded.update(|ex| publish::toggle_dir(all, ex, dir))
+                                })
+                        })
+                    }
+                />
+            </Show>
             <img
                 class="ficon"
                 alt=""
@@ -383,11 +702,12 @@ fn TreeDirRow(
                 }
             />
             <span class="diff-files-name ellipsis">{label}</span>
-        </button>
+        </div>
     }
 }
 
-/// Archivo del árbol: clic para saltar a su diff.
+/// Archivo del árbol: clic para saltar a su diff; su casilla lo incluye o no en
+/// el próximo commit.
 #[component]
 fn TreeFileRow(
     path: String,
@@ -397,18 +717,38 @@ fn TreeFileRow(
     depth: usize,
     selected: ReadSignal<Option<String>>,
     set_selected: WriteSignal<Option<String>>,
+    checkable: Memo<bool>,
 ) -> impl IntoView {
     let store = expect_context::<Store>();
+    let ctx = expect_context::<PublishCtx>();
     let (added, removed) = counts;
     let is_selected = {
         let path = path.clone();
         move || selected.with(|s| s.as_deref() == Some(path.as_str()))
     };
+    let included = {
+        let path = path.clone();
+        Memo::new(move |_| ctx.excluded.with(|ex| !ex.contains(&path)))
+    };
+    let toggle = {
+        let path = path.clone();
+        move |_| {
+            let path = path.clone();
+            ctx.excluded.update(|ex| {
+                if !ex.remove(&path) {
+                    ex.insert(path);
+                }
+            })
+        }
+    };
     let target = path.clone();
     view! {
-        <button
+        <div
             class="diff-files-item"
             class:selected=is_selected
+            class:excluded=move || checkable.get() && !included.get()
+            role="button"
+            tabindex="0"
             title=path.clone()
             data-path=path
             style=format!("--depth: {depth}")
@@ -418,6 +758,16 @@ fn TreeFileRow(
             }
         >
             <span class="chev"></span>
+            <Show when=move || checkable.get()>
+                <input
+                    type="checkbox"
+                    class="diff-check"
+                    title="Incluir en el commit"
+                    prop:checked=move || included.get()
+                    on:click=|ev| ev.stop_propagation()
+                    on:change=toggle.clone()
+                />
+            </Show>
             <img
                 class="ficon"
                 alt=""
@@ -432,7 +782,7 @@ fn TreeFileRow(
             <span class="diff-files-name ellipsis">{name}</span>
             <span class="added">{format!("+{added}")}</span>
             <span class="removed">{format!("−{removed}")}</span>
-        </button>
+        </div>
     }
 }
 

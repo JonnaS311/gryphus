@@ -16,6 +16,7 @@ mod ipc;
 mod layout;
 mod logic;
 mod panels;
+mod publish;
 mod settings;
 mod store;
 mod views;

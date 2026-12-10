@@ -14,7 +14,7 @@ use gryphus_fs::LocalFs;
 use gryphus_git::CliGit;
 use gryphus_store::JsonStore;
 use gryphus_testkit::{
-    fake_agent_bin, wait_until, CollectingChunkSink, RecordingEventSink, TempRepo,
+    fake_agent_bin, wait_until, CollectingChunkSink, FakeHosting, RecordingEventSink, TempRepo,
 };
 
 const T: Duration = Duration::from_secs(10);
@@ -24,6 +24,7 @@ struct Env {
     git: Arc<CliGit>,
     store: Arc<JsonStore>,
     events: Arc<RecordingEventSink>,
+    hosting: Arc<FakeHosting>,
 }
 
 impl Env {
@@ -47,6 +48,7 @@ impl Env {
             git: Arc::new(git),
             store: Arc::new(JsonStore::new(&data, config)),
             events: Arc::new(RecordingEventSink::default()),
+            hosting: Arc::new(FakeHosting::new()),
             repo,
         }
     }
@@ -58,6 +60,8 @@ impl Env {
             fs: Arc::new(LocalFs::new()),
             store: self.store.clone(),
             events: self.events.clone(),
+            terminals: Arc::new(PtyRuntime::new()),
+            hosting: self.hosting.clone(),
         };
         ProjectSession::open(self.repo.root(), ports).unwrap()
     }
@@ -219,4 +223,99 @@ fn external_worktrees_are_discovered() {
 
 fn same(a: &Path, b: &Path) -> bool {
     a == b || a.canonicalize().ok() == b.canonicalize().ok()
+}
+
+/// Commit de una selección, publicación en un remoto real (bare) y pull request.
+#[test]
+fn commit_push_and_pull_request_with_real_git() {
+    let env = Env::new();
+    let remote = env.repo.add_remote();
+    let session = env.open();
+    let feature = session
+        .create_feature("publicar", WorktreeChoice::New { base: None })
+        .unwrap();
+    let wt = session.project().feature(feature).unwrap().worktrees()[0];
+    let path = session.project().worktree(wt).unwrap().path().to_path_buf();
+    std::fs::write(path.join("a.txt"), "a\n").unwrap();
+    std::fs::write(path.join("b.txt"), "b\n").unwrap();
+
+    let made = session
+        .commit(wt, "feat: solo a", Some(&["a.txt".to_owned()]))
+        .unwrap();
+    assert_eq!(made.subject, "feat: solo a");
+    let pending: Vec<_> = session
+        .git_status(wt)
+        .unwrap()
+        .into_iter()
+        .map(|f| f.path.as_str().to_owned())
+        .collect();
+    assert_eq!(pending, ["b.txt"]);
+
+    let before = session.branch_status(wt, None).unwrap();
+    assert_eq!(before.base.as_ref().map(|b| b.as_str()), Some("main"));
+    assert_eq!(before.upstream, None);
+    assert_eq!(before.commits.len(), 1);
+
+    let pr = session
+        .create_pull_request(wt, gryphus_app::PullRequestDraft::default())
+        .unwrap();
+    assert_eq!(pr.title, "feat: solo a");
+    let after = session.branch_status(wt, None).unwrap();
+    assert_eq!(after.upstream.as_deref(), Some("origin/feat/publicar"));
+    assert_eq!((after.ahead, after.behind), (0, 0));
+    // El remoto tiene el commit.
+    let out = std::process::Command::new("git")
+        .args([
+            "--git-dir",
+            &remote,
+            "log",
+            "-1",
+            "--format=%s",
+            "feat/publicar",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "feat: solo a");
+}
+
+/// La terminal predeterminada del sistema se abre en el worktree y ejecuta órdenes.
+#[test]
+fn the_default_system_shell_runs_commands_in_the_worktree() {
+    let env = Env::new();
+    let session = env.open();
+    let main = session.project().worktrees()[0].id();
+    let shells = gryphus_platform::current().shells(&gryphus_platform::SystemProbe);
+    let shell = shells
+        .iter()
+        .find(|s| s.is_default)
+        .expect("alguna terminal");
+    let terminal = session
+        .open_terminal(
+            main,
+            gryphus_app::TerminalLaunch {
+                name: shell.name.clone(),
+                program: shell.program.clone(),
+                args: shell.args.clone(),
+            },
+            gryphus_core::ports::TermSize::default(),
+        )
+        .unwrap();
+    let sink = Arc::new(CollectingChunkSink::default());
+    let _sub = session.attach_terminal(terminal, sink.clone()).unwrap();
+    // El resultado (42) no aparece en lo tecleado: prueba que la orden se ejecutó.
+    let line = if cfg!(windows) {
+        "echo (\"GRYPHUS_\" + (40+2))\r"
+    } else {
+        "echo GRYPHUS_$((40+2))\r"
+    };
+    session.terminal_input(terminal, line.as_bytes()).unwrap();
+    assert!(
+        wait_until(Duration::from_secs(30), || sink
+            .output()
+            .contains("GRYPHUS_42")),
+        "salida: {}",
+        sink.output()
+    );
+    session.close_terminal(terminal).unwrap();
+    assert!(session.terminals().is_empty());
 }

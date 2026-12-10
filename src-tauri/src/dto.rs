@@ -1,13 +1,14 @@
 //! Traducción dominio ⇄ DTO de `gryphus-ipc` (ADR-011).
 
-use gryphus_app::{AppError, GitOverview, WorktreeChoice};
+use gryphus_app::{AppError, BranchStatus, GitOverview, TerminalInfo, WorktreeChoice};
 use gryphus_core::ports::{
-    AgentChunk, AgentExit, Diff, DiffBase, DiffLine, DirEntry, EntryKind, FileContent, FileState,
-    FileStatus,
+    AgentChunk, AgentExit, CommitSummary, Diff, DiffBase, DiffLine, DirEntry, EntryKind,
+    FileContent, FileState, FileStatus, PullRequest, PullRequestState, PushOutcome,
 };
 use gryphus_core::{AgentStatus, BranchName, Config, Project, ProviderId, WorktreeId};
 use gryphus_ipc::stream::{self, StreamMsg};
 use gryphus_ipc::*;
+use gryphus_platform::Shell;
 
 pub fn error(e: AppError) -> IpcError {
     IpcError {
@@ -216,6 +217,87 @@ pub fn overview(o: GitOverview) -> GitOverviewDto {
     }
 }
 
+pub fn commit(c: CommitSummary) -> CommitDto {
+    CommitDto {
+        oid: c.oid,
+        subject: c.subject,
+    }
+}
+
+pub fn push(p: PushOutcome) -> PushDto {
+    PushDto {
+        remote: p.remote,
+        branch: p.branch.as_str().to_owned(),
+        set_upstream: p.set_upstream,
+    }
+}
+
+pub fn branch_status(s: BranchStatus) -> BranchStatusDto {
+    BranchStatusDto {
+        branch: s.branch.map(|b| b.as_str().to_owned()),
+        upstream: s.upstream,
+        ahead: s.ahead,
+        behind: s.behind,
+        base: s.base.map(|b| b.as_str().to_owned()),
+        commits: s.commits.into_iter().map(commit).collect(),
+        has_remote: s.has_remote,
+        compare_url: s.compare_url,
+        suggested_title: s.suggested_title,
+        suggested_body: s.suggested_body,
+    }
+}
+
+pub fn pull_request(p: PullRequest) -> PullRequestDto {
+    PullRequestDto {
+        number: p.number,
+        url: p.url,
+        title: p.title,
+        state: match p.state {
+            PullRequestState::Open => PullRequestStateDto::Open,
+            PullRequestState::Draft => PullRequestStateDto::Draft,
+            PullRequestState::Merged => PullRequestStateDto::Merged,
+            PullRequestState::Closed => PullRequestStateDto::Closed,
+        },
+        base: p.base,
+    }
+}
+
+pub fn shell(s: &Shell) -> ShellDto {
+    ShellDto {
+        id: s.id.clone(),
+        name: s.name.clone(),
+        is_default: s.is_default,
+    }
+}
+
+pub fn terminal(t: TerminalInfo) -> TerminalDto {
+    TerminalDto {
+        id: t.id.get(),
+        worktree: t.worktree.get(),
+        name: t.name,
+        status: match t.exit {
+            None => TerminalStatusDto::Running,
+            Some(AgentExit::Code(code)) => TerminalStatusDto::Exited { code },
+            Some(AgentExit::Failed(reason)) => TerminalStatusDto::Failed { reason },
+        },
+    }
+}
+
+/// La terminal pedida entre las detectadas: por id, o la predeterminada.
+pub fn pick_shell<'a>(shells: &'a [Shell], id: Option<&str>) -> Result<&'a Shell, IpcError> {
+    let found = match id {
+        Some(id) => shells.iter().find(|s| s.id == id),
+        None => shells.iter().find(|s| s.is_default).or(shells.first()),
+    };
+    found.ok_or_else(|| IpcError {
+        code: "NOT_FOUND".into(),
+        message: match id {
+            Some(id) => format!("la terminal {id:?} no está instalada"),
+            None => "no se encontró ninguna terminal instalada".into(),
+        },
+    })
+}
+
 /// Mensaje binario del Channel para un chunk de salida.
 pub fn chunk(c: AgentChunk) -> Vec<u8> {
     match c {
@@ -279,6 +361,65 @@ mod tests {
             }),
             WorktreeChoice::New { base: None }
         );
+    }
+
+    fn shell(id: &str, is_default: bool) -> Shell {
+        Shell {
+            id: id.into(),
+            name: id.to_uppercase(),
+            program: format!("/bin/{id}"),
+            args: Vec::new(),
+            is_default,
+        }
+    }
+
+    #[test]
+    fn shells_are_picked_by_id_or_default() {
+        let shells = [shell("bash", false), shell("zsh", true)];
+        assert_eq!(pick_shell(&shells, None).unwrap().id, "zsh");
+        assert_eq!(pick_shell(&shells, Some("bash")).unwrap().id, "bash");
+        assert_eq!(
+            pick_shell(&shells, Some("fish")).unwrap_err().code,
+            "NOT_FOUND"
+        );
+        assert_eq!(pick_shell(&[], None).unwrap_err().code, "NOT_FOUND");
+        assert_eq!(
+            pick_shell(&shells[..1], None).unwrap().id,
+            "bash",
+            "sin predeterminada, la primera"
+        );
+        let dto = super::shell(&shells[1]);
+        assert_eq!(
+            (dto.id.as_str(), dto.name.as_str(), dto.is_default),
+            ("zsh", "ZSH", true)
+        );
+    }
+
+    #[test]
+    fn terminals_and_pull_requests_map_their_state() {
+        use gryphus_core::{TerminalId, WorktreeId};
+        let info = |exit| TerminalInfo {
+            id: TerminalId::from_raw(3),
+            worktree: WorktreeId::from_raw(1),
+            name: "zsh".into(),
+            exit,
+        };
+        assert_eq!(terminal(info(None)).status, TerminalStatusDto::Running);
+        assert_eq!(
+            terminal(info(Some(AgentExit::Code(Some(2))))).status,
+            TerminalStatusDto::Exited { code: Some(2) }
+        );
+        let dto = terminal(info(Some(AgentExit::Failed("x".into()))));
+        assert_eq!((dto.id, dto.worktree), (3, 1));
+        assert_eq!(dto.status, TerminalStatusDto::Failed { reason: "x".into() });
+        let pr = pull_request(PullRequest {
+            number: 4,
+            url: "u".into(),
+            title: "t".into(),
+            state: PullRequestState::Merged,
+            base: "main".into(),
+        });
+        assert_eq!(pr.state, PullRequestStateDto::Merged);
     }
 
     #[test]

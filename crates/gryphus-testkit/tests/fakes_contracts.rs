@@ -49,6 +49,17 @@ mod git {
         fn delete_worktree_dir(&self, worktree: &Path) {
             self.0.delete_worktree_dir(worktree);
         }
+        fn add_remote(&self) -> String {
+            let url = "https://example.invalid/repo.git".to_owned();
+            self.0.add_remote(&url);
+            url
+        }
+        fn set_remote_head(&self) {
+            self.0.set_remote_head("main");
+        }
+        fn push_from_elsewhere(&self, branch: &str) {
+            self.0.push_from_elsewhere(branch);
+        }
     }
 
     gryphus_testkit::git_contract!(Harness::new);

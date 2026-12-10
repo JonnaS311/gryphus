@@ -7,16 +7,35 @@ pub enum CenterView {
     Agent,
     Editor,
     Diff,
+    /// Consolas del sistema abiertas en el worktree activo.
+    Terminal,
 }
 
 impl CenterView {
-    pub const ALL: [CenterView; 3] = [CenterView::Agent, CenterView::Editor, CenterView::Diff];
+    pub const ALL: [CenterView; 4] = [
+        CenterView::Agent,
+        CenterView::Editor,
+        CenterView::Diff,
+        CenterView::Terminal,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             CenterView::Agent => "Agente",
             CenterView::Editor => "Editor",
             CenterView::Diff => "Diff",
+            CenterView::Terminal => "Terminal",
+        }
+    }
+
+    /// Vista de un atajo `Ctrl+<dígito>` (`⌘<dígito>`).
+    pub fn from_digit(key: &str) -> Option<Self> {
+        match key {
+            "1" => Some(CenterView::Agent),
+            "2" => Some(CenterView::Editor),
+            "3" => Some(CenterView::Diff),
+            "4" => Some(CenterView::Terminal),
+            _ => None,
         }
     }
 
@@ -26,9 +45,11 @@ impl CenterView {
             (CenterView::Agent, false) => "Ctrl+1",
             (CenterView::Editor, false) => "Ctrl+2",
             (CenterView::Diff, false) => "Ctrl+3",
+            (CenterView::Terminal, false) => "Ctrl+4",
             (CenterView::Agent, true) => "⌘1",
             (CenterView::Editor, true) => "⌘2",
             (CenterView::Diff, true) => "⌘3",
+            (CenterView::Terminal, true) => "⌘4",
         }
     }
 
@@ -37,6 +58,7 @@ impl CenterView {
             CenterView::Agent => "agent",
             CenterView::Editor => "editor",
             CenterView::Diff => "diff",
+            CenterView::Terminal => "terminal",
         }
     }
 
@@ -223,7 +245,8 @@ impl CenterLayout {
             .join("|")
     }
 
-    /// Lo guardado, o el reparto por defecto si no cumple los invariantes.
+    /// Lo guardado, o el reparto por defecto si no cumple los invariantes. Un
+    /// reparto guardado antes de existir la Terminal la recibe junto a Diff.
     pub fn parse(text: &str) -> Self {
         let parse = || -> Option<Self> {
             let mut seen = Vec::new();
@@ -249,7 +272,22 @@ impl CenterLayout {
                 let active = active.or(tabs.first().copied())?;
                 columns.push(Column { tabs, active });
             }
-            (seen.len() == CenterView::ALL.len()).then_some(Self { columns })
+            let mut layout = Self { columns };
+            let missing: Vec<CenterView> = CenterView::ALL
+                .into_iter()
+                .filter(|v| !seen.contains(v))
+                .collect();
+            match missing.as_slice() {
+                [] => {}
+                [CenterView::Terminal] => {
+                    let diff_col = layout.column_of(CenterView::Diff);
+                    let col = &mut layout.columns[diff_col];
+                    let at = col.tabs.iter().position(|&v| v == CenterView::Diff)? + 1;
+                    col.tabs.insert(at, CenterView::Terminal);
+                }
+                _ => return None,
+            }
+            Some(layout)
         };
         parse().unwrap_or_default()
     }
@@ -438,7 +476,7 @@ pub const CENTER_ORDER: i32 = 10;
 mod tests {
     use super::*;
 
-    use CenterView::{Agent, Diff, Editor};
+    use CenterView::{Agent, Diff, Editor, Terminal};
 
     fn tabs(l: &CenterLayout) -> Vec<Vec<CenterView>> {
         l.columns.iter().map(|c| c.tabs.clone()).collect()
@@ -455,7 +493,7 @@ mod tests {
                 after: true,
             },
         );
-        assert_eq!(tabs(&l), vec![vec![Agent, Diff], vec![Editor]]);
+        assert_eq!(tabs(&l), vec![vec![Agent, Diff, Terminal], vec![Editor]]);
         assert!(l.is_visible(Agent) && l.is_visible(Editor) && !l.is_visible(Diff));
         // Diff a la izquierda de todo: Diff | Agente | Editor.
         l.move_view(
@@ -465,11 +503,14 @@ mod tests {
                 after: false,
             },
         );
-        assert_eq!(tabs(&l), vec![vec![Diff], vec![Agent], vec![Editor]]);
+        assert_eq!(
+            tabs(&l),
+            vec![vec![Diff], vec![Agent, Terminal], vec![Editor]]
+        );
         // De vuelta a la barra superior de Agente: las columnas vacías desaparecen.
         l.move_view(Diff, DropTarget::Into(1));
         l.move_view(Editor, DropTarget::Into(0));
-        assert_eq!(tabs(&l), vec![vec![Agent, Diff, Editor]]);
+        assert_eq!(tabs(&l), vec![vec![Agent, Terminal, Diff, Editor]]);
         assert_eq!(l.columns[0].active, Editor);
     }
 
@@ -525,8 +566,9 @@ mod tests {
         for bad in [
             "",
             "agent,editor",
-            "agent|agent,editor,diff",
-            "agent,x|diff,editor",
+            "agent,editor,terminal",
+            "agent|agent,editor,diff,terminal",
+            "agent,x|diff,editor,terminal",
         ] {
             assert_eq!(CenterLayout::parse(bad), CenterLayout::default(), "{bad}");
         }
@@ -579,9 +621,38 @@ mod tests {
     }
 
     #[test]
-    fn center_view_has_three_tabs_in_order() {
+    fn center_view_tabs_in_order_with_the_terminal_right_of_diff() {
         let labels: Vec<_> = CenterView::ALL.iter().map(|v| v.label()).collect();
-        assert_eq!(labels, ["Agente", "Editor", "Diff"]);
+        assert_eq!(labels, ["Agente", "Editor", "Diff", "Terminal"]);
+        assert_eq!(
+            tabs(&CenterLayout::default()),
+            vec![CenterView::ALL.to_vec()]
+        );
+    }
+
+    /// Un reparto guardado por una versión sin Terminal no se pierde: la Terminal
+    /// aparece justo a la derecha de Diff, en su columna y sin activarse.
+    #[test]
+    fn layouts_saved_before_the_terminal_get_it_next_to_diff() {
+        let l = CenterLayout::parse("agent,*editor|diff");
+        assert_eq!(tabs(&l), vec![vec![Agent, Editor], vec![Diff, Terminal]]);
+        assert_eq!(l.columns[1].active, Diff);
+        assert_eq!(l.columns[0].active, Editor);
+        let l = CenterLayout::parse("*agent,diff,editor");
+        assert_eq!(tabs(&l), vec![vec![Agent, Diff, Terminal, Editor]]);
+        assert_eq!(CenterLayout::parse(&l.serialize()), l);
+    }
+
+    #[test]
+    fn digit_shortcuts_match_the_labels() {
+        for (i, v) in CenterView::ALL.iter().enumerate() {
+            let digit = (i + 1).to_string();
+            assert_eq!(CenterView::from_digit(&digit), Some(*v));
+            assert!(v.shortcut(false).ends_with(&digit));
+            assert!(v.shortcut(true).ends_with(&digit));
+        }
+        assert_eq!(CenterView::from_digit("5"), None);
+        assert_eq!(CenterView::from_digit("0"), None);
     }
 
     #[test]

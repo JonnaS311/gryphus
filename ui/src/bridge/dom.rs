@@ -98,6 +98,8 @@ pub async fn copy_text(text: &str) -> Result<(), String> {
 pub enum Hit {
     /// La terminal del agente.
     Terminal,
+    /// La terminal del sistema (vista Terminal).
+    Shell,
     /// El editor (pestañas, cabecera o documento).
     Editor,
     /// El explorador; con la fila bajo el puntero (`data-path`, ¿es carpeta?) si la hay.
@@ -116,6 +118,10 @@ pub fn hit_test_css(x: f64, y: f64) -> Option<Hit> {
     let el = web_sys::window()?
         .document()?
         .element_from_point(x as f32, y as f32)?;
+    // Antes que `.terminal`: la del sistema también lleva esa clase (mismos estilos).
+    if el.closest(".sys-terminal").ok().flatten().is_some() {
+        return Some(Hit::Shell);
+    }
     if el.closest(".terminal").ok().flatten().is_some() {
         return Some(Hit::Terminal);
     }
@@ -231,4 +237,13 @@ pub fn reveal(id: &str) {
         let _ = el.set_attribute("open", "");
     }
     el.scroll_into_view_with_bool(true);
+}
+
+/// Esquina inferior izquierda (px CSS) del elemento que recibió el clic: donde se
+/// abre un menú desplegable con `position: fixed` (no lo recorta el `overflow`
+/// de sus contenedores).
+pub fn anchor_below(ev: &web_sys::MouseEvent) -> Option<(i32, i32)> {
+    let el = ev.current_target()?.dyn_into::<web_sys::Element>().ok()?;
+    let rect = el.get_bounding_client_rect();
+    Some((rect.left() as i32, rect.bottom() as i32))
 }

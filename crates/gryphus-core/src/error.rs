@@ -2,7 +2,7 @@
 //! para que la UI reaccione por código y no por texto.
 
 use crate::agent::ProviderId;
-use crate::ids::{AgentId, FeatureId, WorktreeId};
+use crate::ids::{AgentId, FeatureId, TerminalId, WorktreeId};
 use crate::names::NameError;
 use crate::path::PathError;
 
@@ -16,6 +16,8 @@ pub enum DomainError {
     WorktreeNotFound(WorktreeId),
     #[error("el agente {0} no existe")]
     AgentNotFound(AgentId),
+    #[error("la terminal {0} ya no está abierta")]
+    TerminalNotFound(TerminalId),
     #[error("ya existe una feature llamada '{0}'")]
     DuplicateFeatureName(String),
     #[error("el worktree {worktree} ya pertenece a la feature {feature}")]
@@ -66,6 +68,7 @@ impl DomainError {
             DomainError::FeatureNotFound(_) => "FEATURE_NOT_FOUND",
             DomainError::WorktreeNotFound(_) => "WORKTREE_NOT_FOUND",
             DomainError::AgentNotFound(_) => "AGENT_NOT_FOUND",
+            DomainError::TerminalNotFound(_) => "TERMINAL_NOT_FOUND",
             DomainError::DuplicateFeatureName(_) => "DUPLICATE_FEATURE_NAME",
             DomainError::WorktreeAlreadyAssigned { .. } => "WORKTREE_ALREADY_ASSIGNED",
             DomainError::WorktreeNotInFeature { .. } => "WORKTREE_NOT_IN_FEATURE",
@@ -100,6 +103,7 @@ mod tests {
             DomainError::FeatureNotFound(f),
             DomainError::WorktreeNotFound(w),
             DomainError::AgentNotFound(a),
+            DomainError::TerminalNotFound(TerminalId::from_raw(4)),
             DomainError::DuplicateFeatureName("x".into()),
             DomainError::WorktreeAlreadyAssigned {
                 worktree: w,

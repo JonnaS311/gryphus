@@ -29,6 +29,8 @@ pub enum DomainEvent {
     },
     /// Cambió la lista de worktrees del repo.
     WorktreesChanged,
+    /// Se abrió, terminó o cerró una terminal.
+    TerminalsChanged,
 }
 
 /// Destino de eventos. La app publica aquí; el adaptador decide cómo distribuir.

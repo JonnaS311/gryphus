@@ -83,6 +83,18 @@ traduce a la clase QoS del hilo (`pthread_set_qos_class_self_np`):
 
 `BACKGROUND` no se usa: limita tanto la E/S que el watcher llegaría tarde.
 
+## Consolas del sistema
+
+`Platform::shells(&dyn ShellProbe)` lista las consolas que la vista Terminal ofrece en su "+" (`gryphus_platform::shells`). La detección es pura sobre un `ShellProbe` (variables de entorno, si existe un archivo, leer un archivo, distros de WSL), así que se prueba con un sondeo falso en los tres SO; `SystemProbe` es el real. Se repite en cada `list_shells`: una consola recién instalada aparece sin reiniciar.
+
+| SO | Origen | Notas |
+|---|---|---|
+| macOS | `/etc/shells` + `$SHELL` | se abren como shell de login (`-l`; `pwsh -Login`), como Terminal.app |
+| Linux | `/etc/shells` + `$SHELL` | sin `-l`, como los emuladores de terminal |
+| Windows | rutas conocidas + `PATH` | PowerShell 7 (`pwsh`), Windows PowerShell, Símbolo del sistema, Git Bash (junto a `git.exe` o en Program Files; `--login -i`), una entrada por distro de WSL (registro `HKCU\…\Lxss`, sin `docker-desktop`) y Nushell |
+
+En Unix solo se ofrecen consolas conocidas (zsh, bash, fish, nu, pwsh, xonsh, elvish, sh, dash, ksh, mksh, tcsh, csh): `/etc/shells` también lista `tmux`, `screen` o `rbash`. `$SHELL` va primero y es la predeterminada; las repetidas (`/bin/bash` y `/usr/bin/bash`) aparecen una vez.
+
 ## Candidatos
 
 Pendientes de medir en su SO antes de activarlos en la estrategia:

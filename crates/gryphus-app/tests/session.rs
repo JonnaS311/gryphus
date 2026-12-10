@@ -13,7 +13,7 @@ use gryphus_core::{
     WorktreeId,
 };
 use gryphus_testkit::{
-    wait_until, CollectingChunkSink, FakeAgentRuntime, FakeFs, FakeGit, FakeStore,
+    wait_until, CollectingChunkSink, FakeAgentRuntime, FakeFs, FakeGit, FakeHosting, FakeStore,
     RecordingEventSink,
 };
 
@@ -25,6 +25,8 @@ struct World {
     fs: FakeFs,
     store: Arc<FakeStore>,
     events: Arc<RecordingEventSink>,
+    terminals: FakeAgentRuntime,
+    hosting: Arc<FakeHosting>,
 }
 
 impl World {
@@ -42,6 +44,8 @@ impl World {
             fs: FakeFs::new(ROOT),
             store: Arc::new(FakeStore::with_config(config)),
             events: Arc::new(RecordingEventSink::default()),
+            terminals: FakeAgentRuntime::new(),
+            hosting: Arc::new(FakeHosting::new()),
         }
     }
 
@@ -52,6 +56,8 @@ impl World {
             fs: Arc::new(self.fs.clone()),
             store: self.store.clone(),
             events: self.events.clone(),
+            terminals: Arc::new(self.terminals.clone()),
+            hosting: self.hosting.clone(),
         }
     }
 
@@ -63,6 +69,7 @@ impl World {
     fn restarted(self) -> Self {
         Self {
             agents: FakeAgentRuntime::new(),
+            terminals: FakeAgentRuntime::new(),
             ..self
         }
     }
@@ -1181,4 +1188,307 @@ fn unknown_ids_are_reported() {
         code(s.delete_feature(FeatureId::from_raw(999), false, false)),
         "FEATURE_NOT_FOUND"
     );
+}
+
+// ── Commit, push y pull request ──────────────────────────────────────────────
+
+fn wt_path(s: &ProjectSession, wt: WorktreeId) -> PathBuf {
+    s.project().worktree(wt).unwrap().path().to_path_buf()
+}
+
+fn git_changed(w: &World, wt: WorktreeId) -> bool {
+    w.events
+        .events()
+        .contains(&DomainEvent::GitChanged { worktree: wt })
+}
+
+#[test]
+fn commit_of_selected_files_publishes_git_changed() {
+    let w = World::new();
+    let s = w.open();
+    let (_, wt) = new_feature(&s, "login");
+    let path = wt_path(&s, wt);
+    w.git.write_file(&path, "a.txt", "a\n");
+    w.git.write_file(&path, "b.txt", "b\n");
+    w.events.take();
+
+    let made = s
+        .commit(wt, "feat: solo a", Some(&["a.txt".to_owned()]))
+        .unwrap();
+    assert_eq!(made.subject, "feat: solo a");
+    assert!(git_changed(&w, wt));
+    let pending: Vec<String> = s
+        .git_status(wt)
+        .unwrap()
+        .into_iter()
+        .map(|f| f.path.as_str().to_owned())
+        .collect();
+    assert_eq!(pending, ["b.txt"]);
+
+    assert_eq!(
+        code(s.commit(wt, "x", Some(&["../fuera".to_owned()]))),
+        "INVALID_PATH"
+    );
+    assert_eq!(code(s.commit(wt, "  ", None)), "INVALID_INPUT");
+    s.commit(wt, "feat: el resto", None).unwrap();
+    assert_eq!(code(s.commit(wt, "nada", None)), "CONFLICT");
+}
+
+#[test]
+fn branch_status_compares_with_the_default_branch_and_tracks_the_upstream() {
+    let w = World::new();
+    let s = w.open();
+    let (_, wt) = new_feature(&s, "login");
+    let path = wt_path(&s, wt);
+
+    let fresh = s.branch_status(wt, None).unwrap();
+    assert_eq!(fresh.branch, Some(BranchName::parse("feat/login").unwrap()));
+    assert_eq!(
+        fresh.base,
+        Some(BranchName::parse("main").unwrap()),
+        "main existe"
+    );
+    assert_eq!((fresh.upstream.as_deref(), fresh.ahead), (None, 0));
+    assert!(fresh.commits.is_empty());
+    assert!(!fresh.has_remote);
+    assert_eq!(fresh.compare_url, None);
+
+    w.git.add_remote("git@github.com:acme/app.git");
+    w.git.write_file(&path, "a.txt", "a\n");
+    s.commit(wt, "feat: uno", None).unwrap();
+    w.git.write_file(&path, "b.txt", "b\n");
+    s.commit(wt, "feat: dos", None).unwrap();
+    let ahead = s.branch_status(wt, None).unwrap();
+    let subjects: Vec<_> = ahead.commits.iter().map(|c| c.subject.as_str()).collect();
+    assert_eq!(subjects, ["feat: dos", "feat: uno"]);
+    assert_eq!(ahead.suggested_title, "Login");
+    assert_eq!(ahead.suggested_body, "- feat: uno\n- feat: dos\n");
+    assert!(ahead.has_remote);
+    assert_eq!(
+        ahead.compare_url.as_deref(),
+        Some("https://github.com/acme/app/compare/main...feat/login?expand=1")
+    );
+
+    let pushed = s.push(wt).unwrap();
+    assert!(pushed.set_upstream);
+    assert!(git_changed(&w, wt));
+    let synced = s.branch_status(wt, None).unwrap();
+    assert_eq!(synced.upstream.as_deref(), Some("origin/feat/login"));
+    assert_eq!((synced.ahead, synced.behind), (0, 0));
+
+    // La base elegida a mano manda; en la propia base no hay commits que mostrar.
+    let on_main = s.branch_status(main_wt(&s), None).unwrap();
+    assert_eq!(on_main.branch, on_main.base);
+    assert!(on_main.commits.is_empty());
+    assert_eq!(on_main.compare_url, None);
+    assert_eq!(code(s.branch_status(wt, Some("no válida"))), "INVALID_NAME");
+}
+
+#[test]
+fn creating_a_pull_request_publishes_the_branch_and_fills_the_title() {
+    let w = World::new();
+    let s = w.open();
+    let (f, wt) = new_feature(&s, "login-oauth");
+    let path = wt_path(&s, wt);
+    w.git.add_remote("https://github.com/acme/app.git");
+    assert_eq!(s.pull_request(wt).unwrap(), None);
+    w.git.write_file(&path, "a.txt", "a\n");
+    s.commit(wt, "feat: login", None).unwrap();
+
+    let pr = s
+        .create_pull_request(wt, gryphus_app::PullRequestDraft::default())
+        .unwrap();
+    assert_eq!(pr.title, "feat: login", "un commit: su asunto");
+    let created = &w.hosting.created()[0];
+    assert_eq!(created.head.as_str(), "feat/login-oauth");
+    assert_eq!(created.base.as_str(), "main");
+    assert_eq!(created.body, "");
+    let status = s.branch_status(wt, None).unwrap();
+    assert_eq!(
+        status.upstream.as_deref(),
+        Some("origin/feat/login-oauth"),
+        "se publicó antes de crearla"
+    );
+    assert_eq!(s.pull_request(wt).unwrap(), Some(pr.clone()));
+    assert_eq!(
+        code(s.create_pull_request(wt, gryphus_app::PullRequestDraft::default())),
+        "ALREADY_EXISTS"
+    );
+
+    // Fusionada en la web: la UI ofrece archivar la feature (borra su worktree).
+    w.hosting.set_state(
+        "feat/login-oauth",
+        gryphus_core::ports::PullRequestState::Merged,
+    );
+    assert_eq!(
+        s.pull_request(wt).unwrap().map(|p| p.state),
+        Some(gryphus_core::ports::PullRequestState::Merged)
+    );
+    s.delete_feature(f, true, false).unwrap();
+    assert!(s.project().features().is_empty());
+}
+
+#[test]
+fn pull_request_with_several_commits_lists_them_and_uses_the_given_fields() {
+    let w = World::new();
+    let s = w.open();
+    let (_, wt) = new_feature(&s, "pagos");
+    let path = wt_path(&s, wt);
+    w.git.add_remote("https://github.com/acme/app.git");
+    for (i, subject) in ["feat: uno", "feat: dos"].iter().enumerate() {
+        w.git.write_file(&path, &format!("{i}.txt"), "x\n");
+        s.commit(wt, subject, None).unwrap();
+    }
+    s.create_pull_request(wt, gryphus_app::PullRequestDraft::default())
+        .unwrap();
+    let auto = &w.hosting.created()[0];
+    assert_eq!(auto.title, "Pagos");
+    assert_eq!(auto.body, "- feat: uno\n- feat: dos\n");
+
+    let (_, other) = new_feature(&s, "otra");
+    w.git.write_file(&wt_path(&s, other), "o.txt", "o\n");
+    s.commit(other, "o", None).unwrap();
+    let draft = gryphus_app::PullRequestDraft {
+        title: "  Mi título ".into(),
+        body: "Cuerpo\n\n".into(),
+        base: Some("feat/pagos".into()),
+        draft: true,
+    };
+    let pr = s.create_pull_request(other, draft).unwrap();
+    assert_eq!(pr.state, gryphus_core::ports::PullRequestState::Draft);
+    let given = &w.hosting.created()[1];
+    assert_eq!(
+        (
+            given.title.as_str(),
+            given.body.as_str(),
+            given.base.as_str()
+        ),
+        ("Mi título", "Cuerpo", "feat/pagos")
+    );
+}
+
+#[test]
+fn pull_request_errors_are_explicit() {
+    let w = World::new();
+    let s = w.open();
+    let main = main_wt(&s);
+    assert_eq!(
+        code(s.create_pull_request(main, gryphus_app::PullRequestDraft::default())),
+        "INVALID_INPUT",
+        "main no se fusiona consigo misma"
+    );
+    let (_, wt) = new_feature(&s, "sin-remoto");
+    w.git.write_file(&wt_path(&s, wt), "a.txt", "a\n");
+    s.commit(wt, "a", None).unwrap();
+    assert_eq!(
+        code(s.create_pull_request(wt, gryphus_app::PullRequestDraft::default())),
+        "NOT_FOUND",
+        "sin remoto no se puede publicar"
+    );
+    w.hosting.fail_next(PortError::new(
+        PortErrorKind::Unavailable,
+        "gh no está instalado",
+    ));
+    assert_eq!(code(s.pull_request(wt)), "UNAVAILABLE");
+}
+
+// ── Terminales ───────────────────────────────────────────────────────────────
+
+fn zsh() -> gryphus_app::TerminalLaunch {
+    gryphus_app::TerminalLaunch {
+        name: "zsh".into(),
+        program: "zsh".into(),
+        args: vec!["-l".into()],
+    }
+}
+
+fn runtime(id: gryphus_core::TerminalId) -> gryphus_core::AgentId {
+    gryphus_core::AgentId::from_raw(id.get())
+}
+
+#[test]
+fn terminals_open_in_the_worktree_and_report_their_exit() {
+    let w = World::new();
+    w.terminals.allow_program("zsh");
+    let s = w.open();
+    let (_, wt) = new_feature(&s, "login");
+    w.events.take();
+
+    let size = gryphus_core::ports::TermSize { cols: 90, rows: 20 };
+    let t = s.open_terminal(wt, zsh(), size).unwrap();
+    let spec = &w.terminals.spawned()[0];
+    assert_eq!(spec.cwd, wt_path(&s, wt));
+    assert_eq!(
+        (spec.program.as_str(), spec.args.as_slice()),
+        ("zsh", &["-l".to_owned()][..])
+    );
+    assert!(
+        w.agents.spawned().is_empty(),
+        "no usa el runtime de los agentes"
+    );
+    assert_eq!(w.events.take(), [DomainEvent::TerminalsChanged]);
+    let listed = s.terminals();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(
+        (listed[0].id, listed[0].worktree, listed[0].name.as_str()),
+        (t, wt, "zsh")
+    );
+    assert_eq!(listed[0].exit, None);
+
+    s.terminal_input(t, b"ls\r").unwrap();
+    assert_eq!(w.terminals.written(runtime(t)), b"ls\r");
+    s.terminal_resize(
+        t,
+        gryphus_core::ports::TermSize {
+            cols: 100,
+            rows: 30,
+        },
+    )
+    .unwrap();
+    let sink = Arc::new(CollectingChunkSink::default());
+    let _sub = s.attach_terminal(t, sink.clone()).unwrap();
+    w.terminals.emit(runtime(t), b"hola\r\n");
+    assert!(sink.output().contains("hola"));
+
+    w.terminals.finish(runtime(t), AgentExit::Code(Some(0)));
+    assert_eq!(s.terminals()[0].exit, Some(AgentExit::Code(Some(0))));
+    assert_eq!(w.events.take(), [DomainEvent::TerminalsChanged]);
+    s.close_terminal(t).unwrap();
+    assert!(s.terminals().is_empty());
+    assert!(w.terminals.kills().is_empty(), "ya había terminado");
+    assert_eq!(code(s.terminal_input(t, b"x")), "TERMINAL_NOT_FOUND");
+    assert_eq!(code(s.close_terminal(t)), "TERMINAL_NOT_FOUND");
+}
+
+#[test]
+fn a_shell_that_is_not_installed_is_not_listed() {
+    let w = World::new();
+    let s = w.open();
+    assert_eq!(
+        code(s.open_terminal(main_wt(&s), zsh(), Default::default())),
+        "UNAVAILABLE"
+    );
+    assert!(s.terminals().is_empty());
+}
+
+#[test]
+fn deleting_a_feature_or_closing_the_project_closes_its_terminals() {
+    let w = World::new();
+    w.terminals.allow_program("zsh");
+    let s = w.open();
+    let (f, wt) = new_feature(&s, "login");
+    let in_feature = s.open_terminal(wt, zsh(), Default::default()).unwrap();
+    let in_main = s
+        .open_terminal(main_wt(&s), zsh(), Default::default())
+        .unwrap();
+    assert_ne!(in_feature, in_main);
+
+    s.delete_feature(f, true, false).unwrap();
+    assert_eq!(w.terminals.kills(), [runtime(in_feature)]);
+    let left: Vec<_> = s.terminals().into_iter().map(|t| t.id).collect();
+    assert_eq!(left, [in_main]);
+
+    s.close().unwrap();
+    assert_eq!(w.terminals.kills(), [runtime(in_feature), runtime(in_main)]);
+    assert!(s.terminals().is_empty());
 }

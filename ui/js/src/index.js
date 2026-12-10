@@ -1,5 +1,5 @@
 // Pegamento JS de Gryphus. Expone `window.GryphusJs` con dos fábricas:
-//   createTerminal(el, onData, onResize) y createEditor(el, onSave, onDirty),
+//   createTerminal(el, onData, onResize, …, name) y createEditor(el, onSave, onDirty),
 // y highlightHunk(name, kinds, texts) para colorear el diff.
 // Toda la lógica de la app vive en Rust (ui/src); aquí solo se envuelven
 // xterm.js y CodeMirror 6. El único consumidor es ui/src/bridge/.
@@ -57,12 +57,14 @@ import { languageId } from './languages.js';
 
 // ── Terminal ────────────────────────────────────────────────────────────────
 
-let lastTerminal = null;
+// Terminales vivas por nombre: `agent` (vista Agente) y `shell` (vista Terminal).
+const terminals = new Map();
 
-/** Gancho de pruebas e2e: texto del buffer de la terminal (WebGL no deja texto en el DOM). */
-export function debugTerminalText() {
-  if (!lastTerminal) return '';
-  const buffer = lastTerminal.buffer.active;
+/** Gancho de pruebas e2e: texto del buffer de una terminal (WebGL no deja texto en el DOM). */
+export function debugTerminalText(name = 'agent') {
+  const term = terminals.get(name);
+  if (!term) return '';
+  const buffer = term.buffer.active;
   const lines = [];
   for (let i = 0; i < buffer.length; i++) {
     lines.push(buffer.getLine(i)?.translateToString(true) ?? '');
@@ -76,12 +78,13 @@ export function debugTerminalText() {
  */
 export function debugEchoLatency(agent, token) {
   return new Promise((resolve, reject) => {
-    if (!lastTerminal) {
+    const term = terminals.get('agent');
+    if (!term) {
       reject(new Error('sin terminal'));
       return;
     }
     const start = performance.now();
-    const sub = lastTerminal.onWriteParsed(() => {
+    const sub = term.onWriteParsed(() => {
       if (debugTerminalText().includes(`echo: ${token}`)) {
         sub.dispose();
         resolve(performance.now() - start);
@@ -108,8 +111,10 @@ function monoFont() {
  *
  * `onOpenLink(url)` se llama al hacer clic en un enlace web de la terminal: Rust lo
  * abre en el navegador del sistema, sin el `confirm()` de xterm (ver links.js).
+ *
+ * `name` la identifica para los ganchos de pruebas (`agent` o `shell`).
  */
-export function createTerminal(el, onData, onResize, onPasteNonText, onOpenLink) {
+export function createTerminal(el, onData, onResize, onPasteNonText, onOpenLink, name = 'agent') {
   const term = new Terminal({
     ...monoFont(),
     cursorBlink: true,
@@ -117,7 +122,7 @@ export function createTerminal(el, onData, onResize, onPasteNonText, onOpenLink)
     theme: { background: '#15171c', foreground: '#d7dae0' },
     linkHandler: linkHandler((url) => onOpenLink(url)),
   });
-  lastTerminal = term;
+  terminals.set(name, term);
   const fit = new FitAddon();
   term.loadAddon(fit);
   term.open(el);
@@ -236,6 +241,7 @@ export function createTerminal(el, onData, onResize, onPasteNonText, onOpenLink)
       el.removeEventListener('paste', onPaste, true);
       window.removeEventListener('gryphus:fonts', onFonts);
       observer.disconnect();
+      if (terminals.get(name) === term) terminals.delete(name);
       term.dispose();
     },
   };

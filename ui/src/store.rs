@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use futures_channel::oneshot;
 
-use gryphus_ipc::{FeatureDto, FileStatusDto, GitOverviewDto, IpcError, ProjectDto};
+use gryphus_ipc::{FeatureDto, FileStatusDto, GitOverviewDto, IpcError, ProjectDto, TerminalDto};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -88,6 +88,8 @@ pub struct Clipboard {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileDrop {
     Terminal,
+    /// La terminal del sistema de la vista Terminal.
+    Shell,
     /// Abrir el archivo en el editor (solo arrastrando un archivo del explorador).
     Editor,
     /// Directorio del explorador (`""` = raíz).
@@ -177,6 +179,13 @@ pub struct Store {
     pub entry_drag: RwSignal<Option<EntryDrag>>,
     /// Texto que la terminal del agente debe pegar (rutas soltadas o pegadas).
     pub terminal_paste: RwSignal<Option<String>>,
+    /// Terminales del sistema abiertas en el proyecto (vista Terminal), en orden.
+    pub terminals: RwSignal<Vec<TerminalDto>>,
+    /// La que muestra la vista Terminal.
+    pub active_terminal: RwSignal<Option<u64>>,
+    /// Texto que la terminal del sistema debe pegar (rutas soltadas o pegadas).
+    pub shell_paste: RwSignal<Option<String>>,
+    terminals_req: StoredValue<u64>,
     /// Buscador de archivos del worktree activo (Ctrl+G) abierto.
     pub finder_open: RwSignal<bool>,
     /// Diálogo "Nuevo proyecto" abierto.
@@ -222,6 +231,10 @@ impl Store {
             drop_target: RwSignal::new(None),
             entry_drag: RwSignal::new(None),
             terminal_paste: RwSignal::new(None),
+            terminals: RwSignal::new(Vec::new()),
+            active_terminal: RwSignal::new(None),
+            shell_paste: RwSignal::new(None),
+            terminals_req: StoredValue::new(0),
             finder_open: RwSignal::new(false),
             new_project_open: RwSignal::new(false),
         }
@@ -456,6 +469,25 @@ impl Store {
                 if let Some(text) = text {
                     self.terminal_paste
                         .set(Some(logic::terminal_paths(&[text])));
+                }
+            }
+            FileDrop::Shell => {
+                let windows = dom::os() == dom::Os::Windows;
+                let text = self.project.with_untracked(|p| {
+                    let p = p.as_ref()?;
+                    let shell_wt = self.active_terminal.get_untracked().and_then(|id| {
+                        self.terminals
+                            .with_untracked(|ts| ts.iter().find(|t| t.id == id).map(|t| t.worktree))
+                    })?;
+                    if shell_wt == drag.worktree {
+                        Some(logic::native_path(&drag.path, windows))
+                    } else {
+                        let root = &logic::worktree(p, drag.worktree)?.path;
+                        Some(logic::absolute_path(root, &drag.path, windows))
+                    }
+                });
+                if let Some(text) = text {
+                    self.shell_paste.set(Some(logic::terminal_paths(&[text])));
                 }
             }
             FileDrop::Editor => {
@@ -1021,6 +1053,80 @@ impl Store {
                 if logic::feature(p, f).is_none() {
                     self.selected_feature.set(None);
                 }
+            }
+        });
+    }
+
+    /// Vuelve a pedir las terminales y mantiene una visible si queda alguna.
+    pub fn refresh_terminals(self) {
+        self.terminals_req.update_value(|n| *n += 1);
+        let req = self.terminals_req.get_value();
+        spawn_local(async move {
+            let res = ipc::list_terminals().await;
+            if self.terminals_req.try_get_value() != Some(req) {
+                return;
+            }
+            match res {
+                Ok(list) => {
+                    let active = crate::publish::pick_terminal(
+                        &list,
+                        self.active_terminal.get_untracked(),
+                        self.active_worktree.get_untracked(),
+                    );
+                    self.terminals.set(list);
+                    if self.active_terminal.get_untracked() != active {
+                        self.active_terminal.set(active);
+                    }
+                }
+                // Sin proyecto (ventana recién abierta): nada que mostrar.
+                Err(e) if e.code == "NO_PROJECT" => self.terminals.set(Vec::new()),
+                Err(e) => self.report(e),
+            }
+        });
+    }
+
+    /// Abre una terminal (`shell = None`: la predeterminada) en el worktree activo y
+    /// la muestra.
+    pub fn open_terminal(self, shell: Option<String>) {
+        let Some(worktree) = self.active_worktree.get_untracked() else {
+            self.error.set(Some(
+                "Selecciona una feature o un worktree para abrir una terminal.".into(),
+            ));
+            return;
+        };
+        spawn_local(async move {
+            match ipc::open_terminal(worktree, shell, 120, 32).await {
+                Ok(t) => {
+                    let id = t.id;
+                    self.terminals.update(|ts| {
+                        if !ts.iter().any(|x| x.id == id) {
+                            ts.push(t);
+                        }
+                    });
+                    self.active_terminal.set(Some(id));
+                    self.show_view(CenterView::Terminal);
+                }
+                Err(e) => self.report(e),
+            }
+        });
+    }
+
+    /// Cierra la terminal (termina su proceso) y muestra la vecina.
+    pub fn close_terminal(self, id: u64) {
+        let next = self.terminals.with_untracked(|ts| {
+            let idx = ts.iter().position(|t| t.id == id)?;
+            let rest: Vec<&TerminalDto> = ts.iter().filter(|t| t.id != id).collect();
+            logic::tab_after_close(rest.len(), idx).map(|i| rest[i].id)
+        });
+        self.terminals.update(|ts| ts.retain(|t| t.id != id));
+        if self.active_terminal.get_untracked() == Some(id) {
+            self.active_terminal.set(next);
+        }
+        spawn_local(async move {
+            match ipc::close_terminal(id).await {
+                Ok(()) => {}
+                Err(e) if e.code == "TERMINAL_NOT_FOUND" => {}
+                Err(e) => self.report(e),
             }
         });
     }

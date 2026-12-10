@@ -15,7 +15,7 @@ Todo el desarrollo es **orientado a pruebas (TDD)**: primero la prueba que falla
 | Pegamento JS | `ui/js/test` | Decodificador del formato binario de salida | `node --test` | ms |
 | E2E | `e2e/` | App real (WebView) completa, flujos de usuario | Rust + `fantoccini` + `tauri-driver` | s |
 
-Estado actual: **279 pruebas** en `cargo test --workspace`, todas en verde. Incluyen las e2e (6 flujos más las de rendimiento), que sin `GRYPHUS_E2E=1` se cuentan pero no hacen nada. Aparte hay 4 pruebas de JS. Las pruebas de componentes con `wasm-bindgen-test` previstas al inicio se sustituyeron por e2e contra la app real (ver [ui.md](architecture/ui.md#pruebas)).
+Estado actual: **512 pruebas** en `cargo test --workspace`, todas en verde. Incluyen las 26 e2e, que sin `GRYPHUS_E2E=1` se cuentan pero no hacen nada. Aparte hay 17 pruebas de JS. Las pruebas de componentes con `wasm-bindgen-test` previstas al inicio se sustituyeron por e2e contra la app real (ver [ui.md](architecture/ui.md#pruebas)).
 
 ## Pruebas de contrato
 
@@ -35,12 +35,12 @@ gryphus_testkit::git_contract!(Harness::new);
 
 | Suite | Macro | Casos | Semántica que fija |
 |---|---|---|---|
-| `GitPort` | `git_contract!` | 16 | worktrees y branches, errores `AlreadyExists`/`Conflict`/`NotFound`, status con untracked/modified/deleted, diff contra HEAD y contra merge-base, **diff incluye archivos sin seguimiento**, `DiffLine` sin salto de línea |
+| `GitPort` | `git_contract!` | 26 | worktrees y branches, errores `AlreadyExists`/`Conflict`/`NotFound`, status con untracked/modified/deleted, diff contra HEAD y contra merge-base, **diff incluye archivos sin seguimiento**, `DiffLine` sin salto de línea; commit de todo o de algunos archivos (incluidos borrados), commits de la branch, push que publica y sigue la branch, push rechazado si el remoto avanzó (`Conflict`), sin remoto (`NotFound`), branch por defecto desde `origin/HEAD` |
 | `FsPort` | `fs_contract!` | 15 | orden (directorios primero, sin distinguir mayúsculas), `.git` oculto, `.gitignore`, `Text`/`Binary`/`TooLarge`, escritura que crea padres, renombrar y copiar sin sobrescribir, watcher con cancelación |
 | `StorePort` | `store_contract!` | 6 | ida y vuelta, sobrescritura, config por defecto, `Corrupted` si el JSON es ilegible o viola invariantes |
 | `AgentRuntimePort` | `agents_contract!` | 10 | Scrollback antes que Data, eco, código de salida, `on_exit` exactamente una vez, flood completo y en orden, relanzar, `Unavailable`, `NotFound` |
 
-Estado actual: los 47 casos pasan **contra los fakes y contra los adaptadores reales** (`CliGit`, `LocalFs`, `JsonStore`, `PtyRuntime` con ConPTY).
+Estado actual: los 57 casos pasan **contra los fakes y contra los adaptadores reales** (`CliGit`, `LocalFs`, `JsonStore`, `PtyRuntime` con ConPTY).
 
 La eficacia de los contratos está comprobada: al quitar del `FakeGit` el reporte de archivos borrados, falla exactamente `status_reports_untracked_modified_and_deleted` con un diff claro.
 
@@ -48,7 +48,8 @@ La eficacia de los contratos está comprobada: al quitar del `FakeGit` el report
 
 | Fake | Modelo | Ganchos para pruebas |
 |---|---|---|
-| `FakeGit` | commits, branches y worktrees en memoria; diff por LCS | `write_file`, `delete_file`, `commit_all`, `create_branch` |
+| `FakeGit` | commits, branches y worktrees en memoria; diff por LCS; un remoto opcional con sus branches y upstreams | `write_file`, `delete_file`, `commit_all`, `create_branch`, `add_remote`, `set_remote_head`, `push_from_elsewhere` |
+| `FakeHosting` | pull requests en memoria (una abierta por branch: otra → `AlreadyExists`) | `created`, `set_state` (p. ej. fusionarla) |
 | `FakeFs` | árbol en memoria; `.gitignore` simplificado (nombres exactos y `dir/`) | `write_raw` (cambio externo que avisa a los watchers), `create_dir`, `with_limit` |
 | `FakeStore` | guarda **JSON** en memoria (ejercita la serialización real) | `write_raw_project`, `with_config`, `save_count` |
 | `FakeAgentRuntime` | interpreta el lenguaje de `fake-agent` de forma síncrona | `emit`, `finish`, `spawned`, `written`, `size`, `allow_program` |
@@ -57,7 +58,7 @@ Todos tienen `fail_next(err)` para simular el fallo de la próxima llamada.
 
 ## Fixtures y utilidades
 
-- `TempRepo::new()`: repo git **real** en un directorio temporal, con una configuración aislada (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM`). Arranca en `main` con un commit que contiene `README.md` = `"hola\n"`. Tiene `write_file`, `delete_file`, `commit_all`, `create_branch`, `add_worktree` y `git(cwd, args)`. Se borra al soltarse.
+- `TempRepo::new()`: repo git **real** en un directorio temporal, con una configuración aislada (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM`). Arranca en `main` con un commit que contiene `README.md` = `"hola\n"`. Tiene `write_file`, `delete_file`, `commit_all`, `create_branch`, `add_worktree`, `add_remote` (un repo `--bare` como `origin`), `set_remote_head`, `push_from_elsewhere` (otro clon sube un commit) y `git(cwd, args)`. Se borra al soltarse.
 - `fake-agent`: CLI de agente determinista (ver [agents.md](architecture/agents.md#agente-falso-para-pruebas)). Su lenguaje vive en `gryphus_testkit::agent_script` y lo comparten el binario y `FakeAgentRuntime`.
 - `RecordingEventSink`, `CollectingChunkSink`, `CollectingFsSink`: acumulan lo recibido para hacer aserciones.
 - `wait_until(timeout, cond)` para efectos asíncronos, y `strip_ansi(bytes)` para comparar salida de terminal (ConPTY añade secuencias VT).
@@ -122,6 +123,8 @@ Corren contra el binario real con config que apunta los tres proveedores a `fake
 
 16. Terminal del agente (`e2e/tests/terminal.rs`): al cambiar de agente y volver, su pantalla se ve aunque el scrollback ya no la contenga (`GRYPHUS_SCROLLBACK_BYTES=256` y `::spin` lo llenan de cuadros de un indicador; la recupera el resize que manda la terminal al conectarse, porque ConPTY repinta la pantalla completa). Pegar sin texto ni archivos (una captura) manda al CLI la tecla de pegar imagen: Alt+V para Claude Code en Windows, Ctrl+V en el resto (se observa la petición IPC `agent_input` interceptando `fetch`, porque `window.__TAURI__` está congelado).
 17. Sin reborde negro en la terminal (`terminal_has_no_black_border`): con scrollback, ningún elemento visible dentro de `.terminal` tiene fondo o sombra negros (en xterm 6 `.xterm-viewport` cubría el padding del contenedor con `#000`).
+18. Publicar desde el diff (`e2e/tests/publish.rs`): las casillas eligen qué entra en el commit (desmarcar un archivo lo deja fuera; Ctrl+Enter hace el commit del resto); sin cambios, el estado vacío lleva a los cambios de la branch. Con un remoto `--bare`, *Commit y push* publica la branch; *Crear pull request* abre el diálogo con el título sugerido y llama a un `gh` falso (`GRYPHUS_GH`: un script que registra sus argumentos y recuerda la PR creada); al marcarla como fusionada y devolver el foco a la ventana, *Archivar feature* borra el worktree y conserva la branch. Un push rechazado (otro clon subió antes) se explica en el panel. La app recibe la configuración de git del repo de prueba (`Fixture::with_repo_git_config`): sin autor, el commit fallaría en CI.
+19. Consolas del sistema (`e2e/tests/shell.rs`): la pestaña Terminal va junto a Diff; el "+" lista las consolas instaladas y abre la predeterminada en el worktree de la feature (`echo GRYPHUS_$((40+2))` y `pwd`, leídos con `debugTerminalText('shell')`); cada pestaña conserva su salida al volver a ella; `exit` la marca como terminada y "Cerrar" la quita; borrar la feature cierra sus consolas.
 
 Los 9 flujos se cubren con 3 pruebas en `e2e/tests/flows.rs`: `open_project_once_per_window` (1-2), `feature_agent_editor_and_diff` (3-8) y `state_persists_across_restarts` (9). **Estado: pasan en Windows 11 (WebView2 158) en ~16 s.**
 

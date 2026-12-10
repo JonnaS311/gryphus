@@ -64,6 +64,18 @@ Los tipos viven en **`gryphus-ipc`** (solo `serde`) y los compilan tanto `src-ta
 | `git_status` | `WorktreeReq { worktree }` | `Vec<FileStatusDto>` |
 | `git_diff` | `DiffReq { worktree, base: Option<branch> }` | `DiffDto` (`None` = sin commit; `Some` = desde el merge-base) |
 | `git_overview` | — | `GitOverviewDto { head, branches }` |
+| `git_commit` | `CommitReq { worktree, message, paths: Option<Vec<String>> }` (`None` = todos los cambios, también borrados y sin seguimiento; `Some` = solo esos) | `CommitDto { oid, subject }` |
+| `git_push` | `WorktreeReq` (sin upstream: `push --set-upstream` al remoto de la branch, `origin` o el único que haya) | `PushDto { remote, branch, set_upstream }` |
+| `branch_status` | `BranchStatusReq { worktree, base: Option<branch> }` (`None` = la branch por defecto del remoto, `origin/HEAD`, o `main`/`master`) | `BranchStatusDto { branch, upstream, ahead, behind, base, commits, has_remote, compare_url, suggested_title, suggested_body }` (`commits`: los de `base..HEAD`, como mucho 20) |
+| `pull_request` | `WorktreeReq` | `Option<PullRequestDto { number, url, title, state, base }>` (la más reciente de la branch, también fusionadas o cerradas; vía `gh`) |
+| `create_pull_request` | `CreatePullRequestReq { worktree, title, body, base, draft }` (título o cuerpo vacíos: los sugeridos) | `PullRequestDto` (antes sube la branch si no está publicada o tiene commits sin subir) |
+| `list_shells` | — | `Vec<ShellDto { id, name, is_default }>` (consolas instaladas, detectadas en cada llamada; ver [platform.md](platform.md#consolas-del-sistema)) |
+| `open_terminal` | `OpenTerminalReq { worktree, shell: Option<id>, cols, rows }` (`None` = la predeterminada; un id que ya no existe → `NOT_FOUND`) | `TerminalDto { id, worktree, name, status }` |
+| `list_terminals` | — | `Vec<TerminalDto>` (`status`: `running` / `exited { code }` / `failed { reason }`) |
+| `terminal_input` / `terminal_resize` | `TerminalInputReq { terminal, data }` / `TerminalResizeReq { terminal, cols, rows }` | — |
+| `attach_terminal` | `TerminalReq { terminal }` + `channel` | — (mismo formato que `attach_agent`; una consola por ventana, aparte de la del agente) |
+| `detach_terminal` | — | — |
+| `close_terminal` | `TerminalReq` | — (mata el proceso y la quita de la lista) |
 
 `ProjectDto` incluye los proveedores con `available`, que indica si su comando existe en el PATH. Así la UI puede deshabilitar los que no están instalados.
 
@@ -94,6 +106,7 @@ Se emiten con `emit_to(etiqueta)`, **solo a la ventana del proyecto**. Son notif
 | `fs:changed` | `FilesChangedEvent { worktree, paths }` | refrescar el explorador y el archivo abierto |
 | `git:changed` | `WorktreeEvent { worktree }` | volver a pedir status/diff si está visible |
 | `worktrees:changed` | `()` | refrescar el proyecto |
+| `terminals:changed` | `()` | volver a pedir `list_terminals` (una consola se abrió, cerró o terminó) |
 
 ## Errores
 

@@ -16,8 +16,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use gryphus_core::ports::{
-    Branch, Diff, DiffBase, FileDiff, FileStatus, GitPort, Hunk, NewWorktree, PortError,
-    PortErrorKind, PortResult, RepoInfo, WorktreeInfo,
+    Branch, CommitRequest, CommitSummary, Diff, DiffBase, FileDiff, FileStatus, GitPort, Hunk,
+    NewWorktree, PortError, PortErrorKind, PortResult, PushOutcome, RepoInfo, WorktreeInfo,
 };
 use gryphus_core::{BranchName, RelPath};
 
@@ -69,6 +69,41 @@ impl CliGit {
 
 /// Mensaje del commit vacío con el que empieza un repositorio creado por Gryphus.
 pub const INITIAL_COMMIT_MESSAGE: &str = "Initial commit";
+
+impl CliGit {
+    /// Branch actual del worktree; `None` con HEAD desacoplado.
+    fn current_branch(&self, worktree: &Path) -> PortResult<Option<BranchName>> {
+        Ok(self
+            .try_read(worktree, ["symbolic-ref", "--quiet", "--short", "HEAD"])?
+            .and_then(|out| BranchName::parse(out.trim()).ok()))
+    }
+
+    /// Remoto al que publica `branch`: el de su upstream, `origin` o el único que haya.
+    fn remote_for(
+        &self,
+        worktree: &Path,
+        branch: Option<&BranchName>,
+    ) -> PortResult<Option<String>> {
+        if let Some(b) = branch {
+            let key = format!("branch.{}.remote", b.as_str());
+            if let Some(remote) = self.try_read(worktree, ["config", "--get", &key])? {
+                let remote = remote.trim();
+                // `.` es "este mismo repo" (upstream local): no hay remoto que usar.
+                if !remote.is_empty() && remote != "." {
+                    return Ok(Some(remote.to_owned()));
+                }
+            }
+        }
+        let remotes: Vec<String> = self
+            .read(worktree, ["remote"])?
+            .lines()
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+            .map(str::to_owned)
+            .collect();
+        Ok(parse::choose_remote(&remotes))
+    }
+}
 
 impl GitPort for CliGit {
     fn init_repo(&self, dir: &Path) -> PortResult<()> {
@@ -265,6 +300,145 @@ impl GitPort for CliGit {
         }
         files.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(Diff { files })
+    }
+
+    fn commit(&self, worktree: &Path, req: &CommitRequest) -> PortResult<CommitSummary> {
+        if req.message.trim().is_empty() {
+            return Err(PortError::new(
+                PortErrorKind::InvalidInput,
+                "el mensaje del commit está vacío",
+            ));
+        }
+        match &req.paths {
+            None => {
+                self.write(worktree, ["add", "-A"])?;
+                self.write(
+                    worktree,
+                    ["commit", "--quiet", "-m", req.message.trim_end()],
+                )?;
+            }
+            Some(paths) => {
+                if paths.is_empty() {
+                    return Err(PortError::new(
+                        PortErrorKind::InvalidInput,
+                        "no hay archivos seleccionados para el commit",
+                    ));
+                }
+                let list = parse::nul_join(paths.iter().map(RelPath::as_str));
+                // `add` primero: `commit -- <rutas>` no acepta archivos sin seguimiento.
+                // Con rutas, `commit` solo incluye esas (lo que hubiera en el índice
+                // de otras rutas se queda en el índice, sin commitear).
+                self.write_paths(
+                    worktree,
+                    ["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"],
+                    &list,
+                )?;
+                self.write_paths(
+                    worktree,
+                    [
+                        "commit",
+                        "--quiet",
+                        "-m",
+                        req.message.trim_end(),
+                        "--pathspec-from-file=-",
+                        "--pathspec-file-nul",
+                    ],
+                    &list,
+                )?;
+            }
+        }
+        let out = self.read(worktree, ["log", "-1", "--format=%h%x00%s", "HEAD"])?;
+        parse::commit_summaries(&out)
+            .into_iter()
+            .next()
+            .ok_or_else(|| PortError::new(PortErrorKind::Io, "git no muestra el commit creado"))
+    }
+
+    fn push(&self, worktree: &Path) -> PortResult<PushOutcome> {
+        let branch = self.current_branch(worktree)?.ok_or_else(|| {
+            PortError::new(
+                PortErrorKind::InvalidInput,
+                "HEAD está desacoplado: no hay una branch que publicar",
+            )
+        })?;
+        let has_upstream = self
+            .try_read(
+                worktree,
+                [
+                    "rev-parse",
+                    "--abbrev-ref",
+                    "--symbolic-full-name",
+                    "@{upstream}",
+                ],
+            )?
+            .is_some_and(|u| !u.trim().is_empty());
+        let remote = self.remote_for(worktree, Some(&branch))?.ok_or_else(|| {
+            PortError::new(
+                PortErrorKind::NotFound,
+                "no hay un remoto al que publicar: añade uno llamado origin (git remote add origin <url>)",
+            )
+        })?;
+        if has_upstream {
+            self.write(worktree, ["push", "--quiet"])?;
+        } else {
+            self.write(
+                worktree,
+                [
+                    "push",
+                    "--quiet",
+                    "--set-upstream",
+                    &remote,
+                    branch.as_str(),
+                ],
+            )?;
+        }
+        Ok(PushOutcome {
+            remote,
+            branch,
+            set_upstream: !has_upstream,
+        })
+    }
+
+    fn log_since(
+        &self,
+        worktree: &Path,
+        base: &BranchName,
+        limit: usize,
+    ) -> PortResult<Vec<CommitSummary>> {
+        let range = format!("{}..HEAD", base.as_str());
+        let max = format!("--max-count={}", limit.max(1));
+        let out = self.read(worktree, ["log", "--format=%h%x00%s", &max, &range, "--"])?;
+        let mut commits = parse::commit_summaries(&out);
+        commits.truncate(limit);
+        Ok(commits)
+    }
+
+    fn default_branch(&self, root: &Path) -> PortResult<Option<BranchName>> {
+        let out = self.try_read(
+            root,
+            [
+                "symbolic-ref",
+                "--quiet",
+                "--short",
+                "refs/remotes/origin/HEAD",
+            ],
+        )?;
+        Ok(out.and_then(|o| {
+            let full = o.trim();
+            let name = full.strip_prefix("origin/").unwrap_or(full);
+            BranchName::parse(name).ok()
+        }))
+    }
+
+    fn remote_url(&self, worktree: &Path) -> PortResult<Option<String>> {
+        let branch = self.current_branch(worktree)?;
+        let Some(remote) = self.remote_for(worktree, branch.as_ref())? else {
+            return Ok(None);
+        };
+        Ok(self
+            .try_read(worktree, ["remote", "get-url", &remote])?
+            .map(|u| u.trim().to_owned())
+            .filter(|u| !u.is_empty()))
     }
 }
 

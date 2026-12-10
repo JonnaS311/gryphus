@@ -3,6 +3,39 @@
 Cambios notables de cada versión de Gryphus. Los instaladores están en
 [Releases](https://github.com/JonnaS311/gryphus/releases).
 
+## [Sin publicar]
+
+### Novedades
+
+- **Commit, push y pull request desde la vista Diff.** Un panel a la izquierda
+  muestra la rama (`⎇ feat/x → main`, con la base elegible) y su estado respecto
+  al remoto ("Sin publicar", "↑2 por subir", "Al día"), y ofrece una sola acción
+  principal según el momento: *Publicar rama* → *Push* → *Crear pull request* →
+  *Ver PR #n* → *Archivar feature* (cuando la PR ya se fusionó: borra el worktree y
+  conserva la rama). La base por defecto es la rama por defecto del repositorio, no
+  la del worktree principal.
+  - **Commit:** casillas por archivo y por carpeta para elegir qué entra, mensaje
+    con Ctrl+Enter (⌘↵ en macOS) y botones *Commit (n)* y *Commit y push*.
+  - **Pull request:** se crea dentro de la app con la CLI de GitHub (`gh`): título y
+    descripción sugeridos a partir de los commits, base y opción de borrador. Sin
+    `gh`, el botón abre la página para crearla en GitHub, GitLab o Bitbucket.
+  - Selector *Sin commit (n)* / *Desde main (n commits)* y estados vacíos que
+    explican qué pasa ("Todo está commiteado · ↑1 por subir").
+  - Los errores dicen cómo seguir (p. ej. un push rechazado: "Trae los cambios
+    (git pull) y vuelve a intentarlo").
+- **Pestaña Terminal** junto a Diff (Ctrl+4 / ⌘4): consolas del sistema abiertas en
+  el worktree activo, con pestañas como las del editor. El "+" lista las consolas
+  instaladas, detectadas en cada SO: zsh, bash, fish, Nushell, PowerShell… en macOS
+  y Linux; PowerShell 7, Windows PowerShell, Símbolo del sistema, Git Bash y cada
+  distro de WSL en Windows. Borrar la feature o cerrar el proyecto cierra sus
+  consolas.
+
+### Correcciones
+
+- Crear varias features a la vez podía fallar con "worktree no encontrado": una
+  sincronización con `git worktree list` anterior daba por desaparecido el worktree
+  recién creado.
+
 ## [0.4.1] - 2026-12-06
 
 ### Mejoras

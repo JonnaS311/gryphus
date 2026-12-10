@@ -6,11 +6,13 @@
 mod agents;
 mod fs;
 mod git;
+mod hosting;
 mod store;
 
 pub use agents::{FakeAgentRuntime, FAKE_AGENT_PROGRAM, SCROLLBACK_LIMIT};
 pub use fs::{FakeFs, DEFAULT_SIZE_LIMIT};
 pub use git::FakeGit;
+pub use hosting::FakeHosting;
 pub use store::FakeStore;
 
 use std::sync::{Mutex, MutexGuard};

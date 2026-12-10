@@ -102,6 +102,35 @@ pub enum DiffLine {
     Removed(String),
 }
 
+/// Qué entra en un commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitRequest {
+    /// Mensaje completo (asunto y, tras una línea en blanco, el cuerpo). No vacío.
+    pub message: String,
+    /// `None`: todos los cambios del worktree, como `git add -A`. `Some`: solo esas
+    /// rutas (añadidas, modificadas o borradas); el resto queda como estaba.
+    pub paths: Option<Vec<RelPath>>,
+}
+
+/// Un commit, para mostrarlo en una lista.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitSummary {
+    /// Oid abreviado.
+    pub oid: String,
+    /// Primera línea del mensaje.
+    pub subject: String,
+}
+
+/// Rama publicada por [`GitPort::push`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushOutcome {
+    /// Remoto al que se subió (p. ej. `origin`).
+    pub remote: String,
+    pub branch: BranchName,
+    /// Se fijó el upstream en este push (la rama no estaba publicada).
+    pub set_upstream: bool,
+}
+
 pub trait GitPort: Send + Sync {
     /// Crea un repositorio en `dir` (y la carpeta, si falta; su padre debe existir)
     /// con un commit inicial vacío, para poder crear worktrees desde el principio.
@@ -122,4 +151,28 @@ pub trait GitPort: Send + Sync {
     fn remove_worktree(&self, root: &Path, worktree: &Path, force: bool) -> PortResult<()>;
     fn status(&self, worktree: &Path) -> PortResult<Vec<FileStatus>>;
     fn diff(&self, worktree: &Path, base: &DiffBase) -> PortResult<Diff>;
+
+    /// Hace commit de los cambios pedidos en la branch del worktree. Respeta los
+    /// hooks del repo. `InvalidInput` si el mensaje está vacío; `Conflict` si no hay
+    /// nada que commitear entre lo pedido.
+    fn commit(&self, worktree: &Path, req: &CommitRequest) -> PortResult<CommitSummary>;
+    /// Sube la branch del worktree. Si aún no tiene upstream la publica en su remoto
+    /// (`origin` o el único que haya) y lo fija. `NotFound` sin remoto,
+    /// `InvalidInput` con HEAD desacoplado, `Conflict` si el remoto la rechaza
+    /// (tiene commits que aquí no están).
+    fn push(&self, worktree: &Path) -> PortResult<PushOutcome>;
+    /// Commits de HEAD que no están en `base` (los más recientes primero), como
+    /// mucho `limit`.
+    fn log_since(
+        &self,
+        worktree: &Path,
+        base: &BranchName,
+        limit: usize,
+    ) -> PortResult<Vec<CommitSummary>>;
+    /// Branch por defecto del remoto (`origin/HEAD`), sin el nombre del remoto.
+    /// `None` si no se conoce (sin remoto, o el clon no la registró).
+    fn default_branch(&self, root: &Path) -> PortResult<Option<BranchName>>;
+    /// URL del remoto al que publica la branch del worktree (el de su upstream,
+    /// `origin` o el único que haya). `None` sin remotos.
+    fn remote_url(&self, worktree: &Path) -> PortResult<Option<String>>;
 }
