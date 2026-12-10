@@ -213,7 +213,7 @@ pub fn TerminalView() -> impl IntoView {
 
     view! {
         <div class="term-bar">
-        <div class="editor-tabs term-tabs" role="tablist" aria-label="Terminales abiertas">
+        <div class="term-tabs" role="tablist" aria-label="Terminales abiertas">
             <For
                 each=move || {
                     store
@@ -397,7 +397,7 @@ fn TerminalTab(terminal: TerminalDto, title: String) -> impl IntoView {
     let (dot, _) = status_badge(&terminal.status);
     view! {
         <div
-            class="editor-tab term-tab"
+            class="term-tab"
             class:active=is_active
             class:exited=!running
             role="tab"
@@ -407,15 +407,15 @@ fn TerminalTab(terminal: TerminalDto, title: String) -> impl IntoView {
             on:auxclick=close_middle
         >
             <span class=format!("dot {dot}")></span>
-            <span class="editor-tab-name">{title}</span>
-            {move || hint().map(|h| view! { <span class="editor-tab-hint">{h}</span> })}
+            <span class="term-tab-name">{title}</span>
+            {move || hint().map(|h| view! { <span class="term-tab-hint">{h}</span> })}
             <button
-                class="editor-tab-close term-tab-close"
+                class="term-tab-close"
                 title="Cerrar terminal"
                 aria-label="Cerrar terminal"
                 on:click=close
             >
-                <span class="editor-tab-x">"×"</span>
+                <span class="term-tab-x">"×"</span>
             </button>
         </div>
     }

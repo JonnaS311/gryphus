@@ -124,7 +124,9 @@ async fn system_shells_open_in_the_worktree() {
         !app.terminal_text_of("shell").await.contains("GRYPHUS_42")
     })
     .await;
-    let first_tab = format!(r#".term-tab[data-terminal="{}"]"#, first.as_u64().unwrap());
+    // `dataset` devuelve texto.
+    let first = first.as_str().expect("id de la primera consola").to_owned();
+    let first_tab = format!(r#".term-tab[data-terminal="{first}"]"#);
     app.click(&first_tab).await;
     app.wait_css(&format!("{first_tab}.active")).await;
     app.wait_shell("GRYPHUS_42").await;
