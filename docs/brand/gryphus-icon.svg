@@ -1,0 +1,19 @@
+<!-- Generado por docs/brand/render-icons.swift: no editar a mano. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <rect x="35.0" y="35.0" width="954.0" height="954.0" rx="209.0" fill="#1b1e24" stroke="#2a2e37" stroke-width="6.0"/>
+  <g transform="translate(228.8 228.8) scale(8.85)">
+  <!-- Gryphus · "ala de ramas": tres ramas de git (worktrees) que salen de un mismo
+       origen (el repositorio) y forman el ala del grifo. Para más de 20 px; por debajo,
+       gryphus-mark-small.svg. Las ramas terminan en el borde de cada anillo, así los
+       nodos quedan huecos sobre cualquier fondo. -->
+  <g fill="none" stroke="#6aa7ff" stroke-linecap="round">
+    <path stroke-width="4.5" d="M14 50C14 33.52 25.73 18.72 44.6 14.03"/>
+    <path stroke-width="4.5" d="M14 50C19.37 39.26 29.55 30.92 44.53 28.57"/>
+    <path stroke-width="4.5" d="M14 50C22.31 45.85 30.62 43.76 39.5 43.18"/>
+    <circle stroke-width="3.5" cx="50" cy="13" r="4.5"/>
+    <circle stroke-width="3.5" cx="50" cy="28" r="4.5"/>
+    <circle stroke-width="3.5" cx="45" cy="43" r="4.5"/>
+  </g>
+  <circle fill="#6aa7ff" cx="14" cy="50" r="6"/>
+</g>
+</svg>

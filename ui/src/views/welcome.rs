@@ -2,6 +2,7 @@
 
 use leptos::prelude::*;
 
+use crate::panels::Logo;
 use crate::store::Store;
 
 #[component]
@@ -11,6 +12,7 @@ pub fn Welcome() -> impl IntoView {
 
     view! {
         <div class="welcome">
+            <Logo />
             <h1>"Gryphus"</h1>
             <p class="muted">"Una ventana por proyecto. Abre un repositorio git para empezar."</p>
             <div class="row">

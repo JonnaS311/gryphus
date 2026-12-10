@@ -1,3 +1,5 @@
+<img src="docs/brand/gryphus-icon.svg" width="96" alt="">
+
 # Gryphus
 
 [![CI](https://github.com/JonnaS311/gryphus/actions/workflows/ci.yml/badge.svg)](https://github.com/JonnaS311/gryphus/actions/workflows/ci.yml)

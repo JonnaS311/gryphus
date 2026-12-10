@@ -28,7 +28,8 @@ ui/
 │  ├─ perf.rs       performance.mark (medición del arranque)
    │  └─ dialog.rs     confirm()
    ├─ panels/          agents.rs (izquierda), explorer.rs (derecha), statusbar.rs,
-   │                   navbar.rs (menú Proyecto), new_project.rs, finder.rs (Ctrl+G)
+   │                   navbar.rs (menú Proyecto), new_project.rs, finder.rs (Ctrl+G),
+   │                   logo.rs (símbolo de Gryphus, ver docs/brand)
    └─ views/           main_view.rs, terminal.rs, editor.rs, diff.rs, welcome.rs
 ```
 

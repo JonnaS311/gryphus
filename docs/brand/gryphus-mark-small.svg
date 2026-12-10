@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Gryphus · "ala de ramas", versión para 20 px o menos (y para los íconos de
+       48 px o menos): trazos más gruesos y nodos sólidos, que no se cierran. -->
+  <g fill="none" stroke="#6aa7ff" stroke-width="6.5" stroke-linecap="round">
+    <path d="M14 50C14 32 28 16 50 13"/>
+    <path d="M14 50C20 38 32 29 50 28"/>
+    <path d="M14 50C24 45 34 43 45 43"/>
+  </g>
+  <g fill="#6aa7ff">
+    <circle cx="50" cy="13" r="6"/>
+    <circle cx="50" cy="28" r="6"/>
+    <circle cx="45" cy="43" r="6"/>
+    <circle cx="14" cy="50" r="7"/>
+  </g>
+</svg>
