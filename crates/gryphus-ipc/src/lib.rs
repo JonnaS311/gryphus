@@ -179,7 +179,7 @@ impl AgentStatusDto {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderDto {
-    /// `opencode` | `claude` | `codex`
+    /// `opencode` | `claude` | `codex` | `antigravity`
     pub id: String,
     pub command: String,
     /// El comando existe en el PATH.

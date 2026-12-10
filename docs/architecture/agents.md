@@ -4,7 +4,7 @@ Implementa `AgentRuntimePort`. Lanza los CLIs de agente dentro de una **pseudo-t
 
 ## Proveedores soportados
 
-Solo tres, configurables: **opencode**, **claude** (Claude Code) y **codex**. Cada proveedor es un dato de configuración, no código: añadir flags o cambiar el binario no requiere recompilar.
+Solo cuatro, configurables: **opencode**, **claude** (Claude Code), **codex** y **antigravity** (Antigravity CLI de Google, comando `agy`). Cada proveedor es un dato de configuración, no código: añadir flags o cambiar el binario no requiere recompilar.
 
 Archivo de configuración global: `~/.config/gryphus/config.toml` (en Windows `%APPDATA%\gryphus\config.toml`).
 
@@ -21,9 +21,13 @@ args = []
 [agents.opencode]
 command = "opencode"
 args = []
+
+[agents.antigravity]
+command = "agy"
+args = []
 ```
 
-- `ProviderId` es un enum cerrado (`OpenCode | Claude | Codex`); la configuración solo ajusta comando, argumentos y variables de entorno.
+- `ProviderId` es un enum cerrado (`OpenCode | Claude | Codex | Antigravity`); la configuración solo ajusta comando, argumentos y variables de entorno. Sin configuración, el comando es el id del proveedor salvo en Antigravity, que es `agy` (`ProviderId::default_command`).
 - Al iniciar se verifica que cada `command` exista en el `PATH`; los no encontrados aparecen deshabilitados en la UI con el motivo.
 - `gryphus-agents` no tiene lógica específica de proveedor más allá de construir el `SpawnSpec`. Si en el futuro un proveedor necesita algo especial, se añade un `ProviderAdapter` con una sola función `fn spawn_spec(&self, cfg, worktree) -> SpawnSpec`.
 
@@ -75,8 +79,9 @@ Cada agente guarda `AgentSession { id, started_ms }`. Los argumentos de sesión 
 | Claude Code | `--session-id <uuid>` | `--resume <uuid>` | Lo genera Gryphus. Solo se retoma si existe `<CLAUDE_CONFIG_DIR\|~/.claude>/projects/*/<uuid>.jsonl` (si nunca se le escribió, `--resume` fallaría y se empieza otra). |
 | OpenCode | `--session ses_…` | `--session ses_…` | Lo genera Gryphus con el formato de OpenCode; `--session` retoma o crea (OpenCode ≥ 2). |
 | Codex | — | `resume <id>` | Codex no deja elegirlo. Al terminar o cerrar el agente se busca en `<CODEX_HOME\|~/.codex>/sessions/**/rollout-*.jsonl` la conversación de su worktree (campo `cwd` de `session_meta`) más antigua creada desde que se lanzó y que no sea de otro agente. |
+| Antigravity | — | `--conversation <id>` | `agy` no deja elegirlo. Al terminar o cerrar el agente se lee `~/.gemini/antigravity-cli/cache/last_conversations.json` (documentado: carpeta de trabajo → su conversación más reciente) y se toma la del worktree si `conversations/<id>.db` (o su `-wal`) cambió desde que se lanzó y no es de otro agente. Un id conocido se retoma solo si ese archivo existe (tras `agy conversations clean`, `--conversation` fallaría). Solo se conoce la más reciente de cada carpeta: con dos agentes Antigravity en el mismo worktree, el que se lanzó primero se queda con la registrada al buscar y el otro empieza una nueva al relanzarse. |
 
-La búsqueda está en `gryphus-agents/src/sessions.rs` (`AgentRuntimePort::find_session`); `CLAUDE_CONFIG_DIR` y `CODEX_HOME` se leen primero del `env` del proveedor. Si la conversación no aparece, el agente arranca una nueva. Evita poner en `args` flags de sesión propios (`--continue`, `--resume`…): chocarían con estos.
+La búsqueda está en `gryphus-agents/src/sessions.rs` (`AgentRuntimePort::find_session`); `CLAUDE_CONFIG_DIR`, `CODEX_HOME` y el `HOME` (`USERPROFILE` en Windows) que ubica la carpeta de `agy` se leen primero del `env` del proveedor. Si la conversación no aparece, el agente arranca una nueva. Evita poner en `args` flags de sesión propios (`--continue`, `--resume`…): chocarían con estos.
 
 ## Agente falso para pruebas
 

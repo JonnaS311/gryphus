@@ -8,7 +8,7 @@
 ![Leptos](https://img.shields.io/badge/Leptos-0.8-EF3939)
 ![Plataformas](https://img.shields.io/badge/plataformas-Windows%20%7C%20macOS%20%7C%20Linux%20(experimental)-lightgrey)
 
-Entorno de desarrollo de agentes de código (opencode, Claude Code, Codex). Simple y eficiente.
+Entorno de desarrollo de agentes de código (opencode, Claude Code, Codex, Antigravity). Simple y eficiente.
 
 - **Una ventana = un proyecto** (un repositorio git).
 - **Features:** el trabajo se agrupa por feature; cada una tiene sus worktrees de git y sus agentes, y cada agente corre aislado en su worktree.

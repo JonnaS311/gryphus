@@ -63,9 +63,9 @@ impl Default for FakeAgentRuntime {
 }
 
 impl FakeAgentRuntime {
-    /// Programas conocidos: `fake-agent` y los comandos por defecto de los tres proveedores.
+    /// Programas conocidos: `fake-agent` y los comandos por defecto de los proveedores.
     pub fn new() -> Self {
-        let programs = [FAKE_AGENT_PROGRAM, "opencode", "claude", "codex"]
+        let programs = [FAKE_AGENT_PROGRAM, "opencode", "claude", "codex", "agy"]
             .into_iter()
             .map(str::to_owned)
             .collect();

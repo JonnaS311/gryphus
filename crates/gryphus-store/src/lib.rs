@@ -181,6 +181,10 @@ mod tests {
             cfg.provider(ProviderId::OpenCode).unwrap().command,
             "opencode"
         );
+        assert_eq!(
+            cfg.provider(ProviderId::Antigravity).unwrap().command,
+            "agy"
+        );
     }
 
     #[test]

@@ -49,6 +49,8 @@ Reglas (verificadas por `tools/arch-guard`):
 | Arriba | `Navbar`: menú **Proyecto** (Nuevo proyecto…, Abrir proyecto…, Buscar archivo…, Cerrar proyecto) y Configuración | `create_project`, `pick_folder`, `open_project`, `close_project` |
 | Encima | `FileFinder` (Ctrl+G) | `list_files` |
 
+**Fila de un agente:** el icono de su proveedor (Claude, OpenCode, Codex o Antigravity; `panels/agent_icon.rs`) hace de indicador de estado: verde activo, gris detenido o terminado, amarillo al arrancar y rojo si falló. El proveedor y el estado se leen en su tooltip; la fila solo muestra el nombre y las acciones.
+
 **Worktree activo:** el del agente seleccionado o el que se elija en el panel izquierdo. El explorador, el diff y la barra de estado lo siguen.
 
 **Paneles acoplables:** Features y Explorador se redimensionan arrastrando su divisor (doble clic lo devuelve al ancho por defecto) y se cambian de lado con los botones de la barra de estado; ambos pueden quedar del mismo lado. El ancho se limita a 180–640 px y siempre deja al menos 320 px a la vista central. Lado y ancho (`layout::Panes`, lógica pura con pruebas) se guardan en `localStorage` (`gryphus.panes`). Se reordenan con `order` de flexbox, así que moverlos no los remonta. Las clases `.pane-left`/`.pane-right` identifican el panel, no su lado.
