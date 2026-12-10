@@ -2,6 +2,7 @@
 //! soltarlos (arrastrar desde el explorador del sistema) y pegarlos (Ctrl+C en el
 //! sistema → Ctrl+V / "Pegar" en Gryphus), contra la app real. También arrastrar
 //! filas del propio explorador (mover, abrir en el editor, ruta en la terminal).
+//! Y que abrir carpetas no reconstruya el árbol ni lo devuelva arriba.
 //! Ejecutar: `GRYPHUS_E2E=1 cargo test -p gryphus-e2e --test explorer -- --nocapture`.
 
 mod common;
@@ -9,6 +10,7 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use common::*;
+use serde_json::json;
 
 macro_rules! e2e {
     () => {
@@ -52,6 +54,20 @@ async fn wait_terminal_unwrapped(app: &App, needle: &str) {
 
 fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// Scroll del explorador y si la fila `path` es aún el elemento marcado con
+/// `__kept` (si el árbol la vuelve a crear, la fila nueva no tiene la marca).
+async fn tree_state(app: &App, path: &str) -> (f64, bool) {
+    let state = app
+        .script(
+            "const pane = document.querySelector('.pane-right');
+             const el = document.querySelector(arguments[0]);
+             return [pane.scrollTop, !!(el && el.__kept)];",
+            vec![json!(row(path))],
+        )
+        .await;
+    (state[0].as_f64().unwrap(), state[1].as_bool().unwrap())
 }
 
 /// Soltar archivos y carpetas del sistema sobre el explorador: en una carpeta van
@@ -312,5 +328,76 @@ async fn dropping_and_pasting_files_into_the_agent_writes_their_paths() {
     app.type_active(ENTER).await;
     app.wait_terminal("echo: texto pegado").await;
     app.screenshot("13-agente-adjuntos").await;
+    app.quit().await;
+}
+
+/// Abrir una carpeta, o que otra cambie en disco, no reconstruye el árbol: las
+/// filas ya pintadas se conservan y el explorador no salta arriba.
+#[tokio::test(flavor = "multi_thread")]
+async fn opening_a_folder_keeps_the_tree_and_its_scroll() {
+    e2e!();
+    let _serial = SERIAL.lock().await;
+    let fx = Fixture::new();
+    let root = fx.repo.root().to_path_buf();
+    // Más filas de las que caben: hace falta scroll para llegar a las últimas.
+    for i in 0..120 {
+        let dir = root.join("lista").join(format!("d{i:03}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("f.txt"), "x").unwrap();
+    }
+
+    let app = App::start(&fx).await;
+    app.open_project(&fx.root()).await;
+    app.click(&row("lista")).await;
+    app.wait_css(&row("lista/d119")).await;
+
+    // Marca la primera fila y baja hasta el final del árbol.
+    let bottom = app
+        .script(
+            "document.querySelector(arguments[0]).__kept = true;
+             const pane = document.querySelector('.pane-right');
+             pane.scrollTop = pane.scrollHeight;
+             return pane.scrollTop;",
+            vec![json!(row("lista/d000"))],
+        )
+        .await
+        .as_f64()
+        .unwrap();
+    assert!(bottom > 0.0, "el explorador debe tener scroll");
+
+    // Abrir una carpeta de abajo. Clic desde JS: el de WebDriver movería el scroll
+    // para mostrar la fila.
+    app.script(
+        "document.querySelector(arguments[0]).click(); return null;",
+        vec![json!(row("lista/d115"))],
+    )
+    .await;
+    app.wait_css(&row("lista/d115/f.txt")).await;
+    settle().await;
+    let (scroll, kept) = tree_state(&app, "lista/d000").await;
+    assert!(
+        kept,
+        "abrir una carpeta no debe volver a crear el resto del árbol"
+    );
+    assert!(
+        (scroll - bottom).abs() < 2.0,
+        "el scroll no debe saltar: {bottom} → {scroll}"
+    );
+
+    // Un archivo nuevo en la carpeta solo añade su fila: las demás se conservan y
+    // la subcarpeta abierta sigue abierta.
+    std::fs::write(root.join("lista").join("nuevo.txt"), "n").unwrap();
+    app.wait_css(&row("lista/nuevo.txt")).await;
+    settle().await;
+    let (scroll, kept) = tree_state(&app, "lista/d000").await;
+    assert!(
+        kept,
+        "un cambio en disco no debe volver a crear las filas que no cambiaron"
+    );
+    assert!(app.exists(&row("lista/d115/f.txt")).await);
+    assert!(
+        (scroll - bottom).abs() < 2.0,
+        "el scroll no debe saltar: {bottom} → {scroll}"
+    );
     app.quit().await;
 }

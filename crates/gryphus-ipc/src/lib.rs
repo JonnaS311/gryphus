@@ -340,7 +340,7 @@ pub struct DiffReq {
 
 // ── Archivos ─────────────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EntryKindDto {
     File,
@@ -348,7 +348,7 @@ pub enum EntryKindDto {
     Symlink,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DirEntryDto {
     pub name: String,
     pub kind: EntryKindDto,
