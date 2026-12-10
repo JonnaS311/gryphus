@@ -180,6 +180,8 @@ pub fn Explorer() -> impl IntoView {
             .drop_target
             .with(|t| matches!(t, Some(FileDrop::Explorer { dir, .. }) if dir.is_empty()))
     };
+    // Volver a elegir el mismo worktree no debe reconstruir el árbol (perdería el scroll).
+    let active = Memo::new(move |_| store.active_worktree.get());
 
     view! {
         <aside
@@ -197,7 +199,7 @@ pub fn Explorer() -> impl IntoView {
                 <h2 class="pane-title">"Explorador"</h2>
                 <span class="muted ellipsis" title=label>{label}</span>
             </header>
-            {move || match store.active_worktree.get() {
+            {move || match active.get() {
                 Some(worktree) => {
                     view! { <TreeDir worktree path=String::new() depth=0/> }.into_any()
                 }
@@ -232,15 +234,15 @@ fn TreeDir(worktree: u64, path: String, depth: usize) -> impl IntoView {
         });
     });
 
+    // Con clave: si la carpeta cambia en disco solo se crean o quitan las filas que
+    // cambiaron; las demás (y sus subcarpetas abiertas) se conservan.
     view! {
         <ul class="tree">
-            {move || {
-                entries
-                    .get()
-                    .into_iter()
-                    .map(|entry| view! { <TreeEntry worktree entry parent=path.clone() depth/> })
-                    .collect_view()
-            }}
+            <For
+                each=move || entries.get()
+                key=DirEntryDto::clone
+                children=move |entry| view! { <TreeEntry worktree entry parent=path.clone() depth/> }
+            />
         </ul>
     }
 }
@@ -341,11 +343,11 @@ fn TreeEntry(worktree: u64, entry: DirEntryDto, parent: String, depth: usize) ->
 
     match entry.kind {
         EntryKindDto::Dir => {
-            let (open_key, chev_key) = (full.clone(), full.clone());
-            let open = move || store.is_expanded(worktree, &open_key);
-            let chev_open = move || store.is_expanded(worktree, &chev_key);
-            let icon_key = full.clone();
-            let icon_open = move || store.is_expanded(worktree, &icon_key);
+            // Memo: `expanded` cambia al abrir o cerrar cualquier carpeta; sin él, cada
+            // carpeta abierta volvería a crear su subárbol (vacío hasta recargarse), el
+            // árbol se encogería y el scroll saltaría arriba.
+            let open_key = full.clone();
+            let open = Memo::new(move |_| store.is_expanded(worktree, &open_key));
             let toggle_key = full.clone();
             let changed_path = full.clone();
             let changed = move || store.status.with(|s| logic::dir_changed(s, &changed_path));
@@ -374,7 +376,7 @@ fn TreeEntry(worktree: u64, entry: DirEntryDto, parent: String, depth: usize) ->
                         }
                         on:contextmenu=on_menu
                     >
-                        <span class="chev">{move || if chev_open() { "▾" } else { "▸" }}</span>
+                        <span class="chev">{move || if open.get() { "▾" } else { "▸" }}</span>
                         <img
                             class="ficon"
                             alt=""
@@ -382,7 +384,7 @@ fn TreeEntry(worktree: u64, entry: DirEntryDto, parent: String, depth: usize) ->
                                 let name = name.clone();
                                 move || {
                                     store.icons_ready.track();
-                                    icons::url(&icons::folder_icon(&name, icon_open(), bridge_icons::get))
+                                    icons::url(&icons::folder_icon(&name, open.get(), bridge_icons::get))
                                 }
                             }
                         />
@@ -392,7 +394,8 @@ fn TreeEntry(worktree: u64, entry: DirEntryDto, parent: String, depth: usize) ->
                         </Show>
                     </div>
                     {move || {
-                        open()
+                        open
+                            .get()
                             .then(|| {
                                 view! { <TreeDir worktree path=full.clone() depth=depth + 1/> }
                                     .into_any()
