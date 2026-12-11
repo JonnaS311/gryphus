@@ -134,13 +134,12 @@ async fn a_huge_branch_diff_is_not_painted_whole() {
     let wt = new_feature(&app, &fx, "enorme").await;
 
     let lines = |n: usize| (0..n).map(|i| format!("linea {i}\n")).collect::<String>();
-    // 8 × 1.500 líneas: las seis primeras caben en el presupuesto (10.000), el
-    // resto sale plegado.
+    // 8 × 600 líneas: las seis primeras caben en el presupuesto (4.000), el resto
+    // sale plegado.
     for i in 0..8 {
-        fx.repo
-            .write_file(&wt, &format!("m/{i}.txt"), &lines(1_500));
+        fx.repo.write_file(&wt, &format!("m/{i}.txt"), &lines(600));
     }
-    fx.repo.write_file(&wt, "big.txt", &lines(3_000)); // > 2.000: plegado
+    fx.repo.write_file(&wt, "big.txt", &lines(1_500)); // > 1.000: plegado
     fx.repo.write_file(&wt, "huge.txt", &lines(10_001)); // el backend no lo envía
     fx.repo.write_file(&wt, "small.txt", &lines(5));
     fx.repo.commit_all(&wt, "mucho trabajo");
@@ -167,7 +166,7 @@ async fn a_huge_branch_diff_is_not_painted_whole() {
         "lo pequeño cabe tras lo plegado"
     );
     let painted = count(&app, ".diff .line").await;
-    assert_eq!(painted, 6 * 1_500 + 5, "solo se pinta lo que cabe");
+    assert_eq!(painted, 6 * 600 + 5, "solo se pinta lo que cabe");
     app.screenshot("32-diff-enorme").await;
 
     // "Mostrar" pinta ese archivo sin plegar ni desplegar los demás.
@@ -177,13 +176,33 @@ async fn a_huge_branch_diff_is_not_painted_whole() {
         .await;
     assert_eq!(
         count(&app, &format!("{} .line", diff_file("big.txt"))).await,
-        3_000
+        1_500
     );
     assert!(
         app.exists(&format!("{} .diff-folded", diff_file("m/6.txt")))
             .await
     );
-    assert_eq!(count(&app, ".diff .line").await, painted + 3_000);
+    assert_eq!(count(&app, ".diff .line").await, painted + 1_500);
+
+    // Un cambio en un archivo solo repinta ese archivo: los demás conservan sus
+    // nodos (antes, cada cambio en disco repintaba el diff entero).
+    app.script(
+        "document.querySelector(arguments[0]).dataset.marca = '1';",
+        vec![serde_json::json!(diff_file("m/0.txt"))],
+    )
+    .await;
+    fx.repo.write_file(&wt, "small.txt", &lines(6));
+    app.wait_text("#diff-changes", "1").await;
+    app.click("#diff-from-main").await;
+    wait_for("small.txt con 6 líneas", || async {
+        count(&app, &format!("{} .line", diff_file("small.txt"))).await == 6
+    })
+    .await;
+    assert!(
+        app.exists(&format!(r#"{}[data-marca="1"]"#, diff_file("m/0.txt")))
+            .await,
+        "m/0.txt no se volvió a pintar"
+    );
 
     app.quit().await;
 }
@@ -316,6 +335,49 @@ async fn commit_push_pull_request_and_archive() {
         confirms.to_string().contains("Archivar la feature"),
         "{confirms}"
     );
+
+    app.quit().await;
+}
+
+/// "Desde main" se compara con la base del remoto (la de la pull request), no con
+/// la `main` local: sin `git pull`, una rama al día arrastraba todo lo que otros
+/// publicaron desde entonces (cientos de miles de líneas que congelaban la vista).
+#[tokio::test(flavor = "multi_thread")]
+async fn branch_diff_ignores_a_stale_local_base() {
+    e2e!();
+    let _serial = SERIAL.lock().await;
+    let fx = Fixture::new()
+        .with_repo_git_config()
+        .with_env("GRYPHUS_GH", "gryphus-gh-no-instalado");
+    fx.repo.add_remote();
+    fx.repo.set_remote_head();
+    let app = App::start(&fx).await;
+    app.open_project(&fx.root()).await;
+    let wt = new_feature(&app, &fx, "al-dia").await;
+
+    // Otros publican en origin/main; la rama lo trae, la `main` local no.
+    fx.repo.push_from_elsewhere("main");
+    fx.repo.git(&wt, &["fetch", "-q", "origin"]);
+    fx.repo
+        .git(&wt, &["merge", "-q", "--ff-only", "origin/main"]);
+    fx.repo.write_file(&wt, "mio.txt", "mío\n");
+    fx.repo.commit_all(&wt, "feat: mío");
+    let behind = fx.repo.git(
+        fx.repo.root(),
+        &["rev-list", "--count", "main..origin/main"],
+    );
+    assert_eq!(behind.trim(), "1", "la main local quedó atrás");
+
+    app.click("#tab-diff").await;
+    app.click("#diff-from-main").await;
+    app.wait_css("#diff-from-main.on").await;
+    app.wait_css(&diff_item("mio.txt")).await;
+    assert_eq!(
+        count(&app, r#".diff-files-item[data-path^="de-otra-persona"]"#).await,
+        0,
+        "lo de otros no es de esta rama"
+    );
+    app.wait_text("#diff-from-main .count", "1").await;
 
     app.quit().await;
 }

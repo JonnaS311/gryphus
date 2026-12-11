@@ -565,16 +565,15 @@ pub fn DiffView() -> impl IntoView {
                         }}
                     </p>
                 </Show>
+                // Por archivo y con su huella como clave: al recargar (un agente
+                // editando) solo se repintan los archivos que cambiaron, no el diff entero.
+                <For
+                    each=files_in_order
+                    key=|file| (file.path.clone(), logic::diff_file_key(file))
+                    children=move |file| view! { <DiffFile file plan expanded/> }
+                />
                 {move || {
-                    let files = files_in_order();
-                    if !files.is_empty() {
-                        return files
-                            .into_iter()
-                            .map(|file| view! { <DiffFile file plan expanded/> })
-                            .collect_view()
-                            .into_any();
-                    }
-                    if !loaded.get() {
+                    if has_files.get() || !loaded.get() {
                         return ().into_any();
                     }
                     if store.active_worktree.with(Option::is_none) {

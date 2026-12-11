@@ -584,10 +584,20 @@ impl ProjectSession {
         Ok(self.inner.ports.git.status(&path)?)
     }
 
-    /// Diff del worktree, acotado a [`DIFF_LIMITS`].
+    /// Diff del worktree, acotado a [`DIFF_LIMITS`]. "Toda la branch" se compara
+    /// con la base del remoto ([`hosting::compare_ref`]), como la pull request.
     pub fn git_diff(&self, worktree: WorktreeId, base: &DiffBase) -> AppResult<Diff> {
         let path = self.inner.worktree_path(worktree)?;
-        Ok(self.inner.ports.git.diff(&path, base)?.limit(DIFF_LIMITS))
+        let base = match base {
+            DiffBase::Head => DiffBase::Head,
+            DiffBase::MergeBase(b) => {
+                let branches = self.inner.ports.git.list_branches(&self.inner.root)?;
+                DiffBase::MergeBase(
+                    crate::hosting::compare_ref(b, &branches).unwrap_or_else(|| b.clone()),
+                )
+            }
+        };
+        Ok(self.inner.ports.git.diff(&path, &base)?.limit(DIFF_LIMITS))
     }
 
     pub fn git_overview(&self) -> AppResult<GitOverview> {

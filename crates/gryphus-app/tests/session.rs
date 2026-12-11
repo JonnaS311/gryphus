@@ -1219,6 +1219,42 @@ fn a_huge_branch_diff_is_bounded() {
         .any(|f| f.path.as_str().starts_with("m/") && f.omitted.is_some()));
 }
 
+/// Lo que congelaba la vista sin ser un diff "enorme" de verdad: la `main` local
+/// sin `git pull` y una branch creada desde `origin/main`. Contra la local, el diff
+/// y los commits de la branch arrastraban todo lo publicado por otros; contra la
+/// base del remoto (la de la pull request) solo queda lo suyo.
+#[test]
+fn branch_work_is_compared_with_the_remote_base_not_a_stale_local_copy() {
+    let w = World::new();
+    w.git.add_remote("git@github.com:org/repo.git");
+    w.git.set_remote_head("main");
+    w.git
+        .commit_on_remote("main", "de-otros.txt", "publicado por otros\n");
+    let s = w.open();
+    let f = s
+        .create_feature(
+            "login",
+            WorktreeChoice::New {
+                base: Some("origin/main".into()),
+            },
+        )
+        .unwrap();
+    let wt = s.project().feature(f).unwrap().worktrees()[0];
+    let path = wt_path(&s, wt);
+    w.git.write_file(&path, "mio.txt", "mío\n");
+    w.git.commit_all(&path, "feat: lo mío");
+
+    let main = BranchName::parse("main").unwrap();
+    let diff = s.git_diff(wt, &DiffBase::MergeBase(main)).unwrap();
+    let paths: Vec<&str> = diff.files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(paths, ["mio.txt"], "solo el trabajo de la branch");
+
+    let status = s.branch_status(wt, None).unwrap();
+    assert_eq!(status.base.unwrap().as_str(), "main");
+    let subjects: Vec<&str> = status.commits.iter().map(|c| c.subject.as_str()).collect();
+    assert_eq!(subjects, ["feat: lo mío"]);
+}
+
 #[test]
 fn unknown_ids_are_reported() {
     let w = World::new();

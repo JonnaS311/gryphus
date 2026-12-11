@@ -289,6 +289,29 @@ pub fn diff_counts(file: &FileDiffDto) -> (usize, usize) {
         })
 }
 
+/// Huella de un archivo del diff: la vista solo lo vuelve a pintar si cambia.
+pub fn diff_file_key(file: &FileDiffDto) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    file.path.hash(&mut h);
+    file.binary.hash(&mut h);
+    file.omitted.map(|c| (c.added, c.removed)).hash(&mut h);
+    for hunk in &file.hunks {
+        (
+            hunk.old_start,
+            hunk.old_lines,
+            hunk.new_start,
+            hunk.new_lines,
+        )
+            .hash(&mut h);
+        for line in &hunk.lines {
+            (line.kind as u8).hash(&mut h);
+            line.text.hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
 /// Índice de la pestaña que queda activa al cerrar la activa en `closed`, sobre la
 /// lista ya sin ella (`remaining` pestañas): la de su derecha, o la última.
 pub fn tab_after_close(remaining: usize, closed: usize) -> Option<usize> {
@@ -579,6 +602,32 @@ mod tests {
             }),
         };
         assert_eq!(diff_counts(&omitted), (70_000, 12));
+    }
+
+    #[test]
+    fn diff_file_key_changes_only_when_the_file_changes() {
+        let file = |path: &str, text: &str| FileDiffDto {
+            path: path.into(),
+            binary: false,
+            hunks: vec![HunkDto {
+                old_start: 1,
+                old_lines: 0,
+                new_start: 1,
+                new_lines: 1,
+                lines: vec![DiffLineDto {
+                    kind: LineKindDto::Added,
+                    text: text.into(),
+                }],
+            }],
+            omitted: None,
+        };
+        let a = file("a.rs", "x");
+        assert_eq!(diff_file_key(&a), diff_file_key(&a.clone()));
+        assert_ne!(diff_file_key(&a), diff_file_key(&file("a.rs", "y")));
+        assert_ne!(diff_file_key(&a), diff_file_key(&file("b.rs", "x")));
+        let mut removed = a.clone();
+        removed.hunks[0].lines[0].kind = LineKindDto::Removed;
+        assert_ne!(diff_file_key(&a), diff_file_key(&removed));
     }
 
     #[test]

@@ -6,10 +6,12 @@
 use std::collections::HashSet;
 
 /// Un archivo con más líneas que estas empieza plegado.
-pub const FILE_LINES: usize = 2_000;
+pub const FILE_LINES: usize = 1_000;
 
 /// Líneas que se pintan sin pedirlo, en el orden en que se ven los archivos.
-pub const TOTAL_LINES: usize = 10_000;
+/// Cada línea son unos 20 nodos con sus colores: con 10.000 la vista se quedaba
+/// congelada varios segundos al abrir el diff.
+pub const TOTAL_LINES: usize = 4_000;
 
 /// Cómo se muestra un archivo del diff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
