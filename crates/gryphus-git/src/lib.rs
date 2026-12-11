@@ -468,6 +468,7 @@ fn untracked_file_diff(worktree: &Path, path: RelPath) -> FileDiff {
                     new_lines: lines.len() as u32,
                     lines,
                 }],
+                omitted: None,
             }
         }
         None => FileDiff {
@@ -475,6 +476,7 @@ fn untracked_file_diff(worktree: &Path, path: RelPath) -> FileDiff {
             old_path: None,
             binary: true,
             hunks: Vec::new(),
+            omitted: None,
         },
     }
 }

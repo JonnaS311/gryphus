@@ -163,6 +163,29 @@ impl FakeGit {
         }
     }
 
+    /// Simula que otros publican trabajo en `origin/<branch>` (escriben `rel`) sin
+    /// que la branch local lo traiga: la local se queda atrás, como sin `git pull`.
+    pub fn commit_on_remote(&self, branch_name: &str, rel: &str, content: &str) {
+        let mut s = lock(&self.state);
+        let b = branch(branch_name);
+        let tip = s
+            .remote
+            .as_ref()
+            .and_then(|r| r.branches.get(&b).copied())
+            .expect("la branch no está en el remoto");
+        let mut tree = s.commits[tip].tree.clone();
+        tree.insert(rel_path(rel), content.to_owned());
+        s.commits.push(Commit {
+            parent: Some(tip),
+            tree,
+            subject: format!("trabajo de otros en {rel}"),
+        });
+        let id = s.commits.len() - 1;
+        if let Some(r) = s.remote.as_mut() {
+            r.branches.insert(b, id);
+        }
+    }
+
     /// Crea una branch en el HEAD del worktree principal.
     pub fn create_branch(&self, name: &str) {
         let mut s = lock(&self.state);
@@ -275,6 +298,16 @@ impl State {
             .into_iter()
             .filter(|c| !of_b.contains(c))
             .collect()
+    }
+
+    /// Commit de una branch local o, como hace git, de una remota (`origin/x`).
+    fn resolve(&self, name: &BranchName) -> Option<usize> {
+        if let Some(&tip) = self.branches.get(name) {
+            return Some(tip);
+        }
+        let remote = name.as_str().strip_prefix("origin/")?;
+        let remote = BranchName::parse(remote).ok()?;
+        self.remote.as_ref()?.branches.get(&remote).copied()
     }
 
     fn merge_base(&self, a: usize, b: usize) -> usize {
@@ -395,7 +428,7 @@ impl GitPort for FakeGit {
                 None => s.worktrees[0].head,
                 Some(reference) => match BranchName::parse(reference)
                     .ok()
-                    .and_then(|b| s.branches.get(&b).copied())
+                    .and_then(|b| s.resolve(&b))
                 {
                     Some(commit) => commit,
                     None => {
@@ -501,8 +534,8 @@ impl GitPort for FakeGit {
         let wt = s.wt(worktree)?;
         let base_commit = match base {
             DiffBase::Head => wt.head,
-            DiffBase::MergeBase(b) => match s.branches.get(b) {
-                Some(&tip) => s.merge_base(wt.head, tip),
+            DiffBase::MergeBase(b) => match s.resolve(b) {
+                Some(tip) => s.merge_base(wt.head, tip),
                 None => return err(PortErrorKind::NotFound, format!("la branch {b} no existe")),
             },
         };
@@ -530,6 +563,7 @@ impl GitPort for FakeGit {
                         new_lines: new.lines().count() as u32,
                         lines: line_diff(old, new),
                     }],
+                    omitted: None,
                 })
             })
             .collect();
@@ -630,7 +664,7 @@ impl GitPort for FakeGit {
         self.fail.check()?;
         let s = lock(&self.state);
         let wt = s.wt(worktree)?;
-        let Some(&base_tip) = s.branches.get(base) else {
+        let Some(base_tip) = s.resolve(base) else {
             return err(PortErrorKind::NotFound, format!("unknown revision {base}"));
         };
         Ok(s.only_in(wt.head, base_tip)

@@ -1,8 +1,36 @@
 //! Lógica pura para publicar una branch: base por defecto, título y descripción de
 //! la pull request y la página web para abrirla cuando no hay CLI del servicio.
 
-use gryphus_core::ports::CommitSummary;
+use gryphus_core::ports::{Branch, CommitSummary};
 use gryphus_core::BranchName;
+
+/// Contra qué se compara la base para ver "toda la branch": lo que tendrá la pull
+/// request, es decir, la base del remoto. Primero la branch remota que sigue la
+/// local (`develop` → `origin/develop`), luego `origin/<base>` y, sin remoto, la
+/// local. Una copia local atrasada (sin `git pull`) hacía que el diff de una
+/// branch al día arrastrara todo lo publicado desde entonces: cientos de miles de
+/// líneas que no eran suyas. `None` si la base no existe.
+pub fn compare_ref(base: &BranchName, branches: &[Branch]) -> Option<BranchName> {
+    let remote_exists = |name: &str| {
+        branches
+            .iter()
+            .any(|b| b.is_remote && b.name.as_str() == name)
+    };
+    let local = branches.iter().find(|b| !b.is_remote && &b.name == base);
+    if let Some(upstream) = local.and_then(|b| b.upstream.as_deref()) {
+        if remote_exists(upstream) {
+            return BranchName::parse(upstream).ok();
+        }
+    }
+    let origin = format!("origin/{}", base.as_str());
+    if remote_exists(&origin) {
+        return BranchName::parse(&origin).ok();
+    }
+    if local.is_some() || branches.iter().any(|b| b.is_remote && &b.name == base) {
+        return Some(base.clone());
+    }
+    None
+}
 
 /// Base con la que comparar y a la que fusionar: la branch por defecto del remoto
 /// (`origin/HEAD`) y, si no se conoce, `main` o `master` si existen.
@@ -123,6 +151,80 @@ mod tests {
 
     fn branch(name: &str) -> BranchName {
         BranchName::parse(name).unwrap()
+    }
+
+    fn local(name: &str, upstream: Option<&str>) -> Branch {
+        Branch {
+            name: branch(name),
+            is_remote: false,
+            upstream: upstream.map(str::to_owned),
+            ahead: 0,
+            behind: 0,
+            checked_out: false,
+        }
+    }
+
+    fn remote(name: &str) -> Branch {
+        Branch {
+            is_remote: true,
+            ..local(name, None)
+        }
+    }
+
+    #[test]
+    fn the_base_is_compared_with_what_the_pull_request_will_have() {
+        let develop = branch("develop");
+        // La local sigue a su remota: se compara con la remota (aunque la local
+        // esté atrasada miles de commits).
+        let branches = [
+            local("develop", Some("origin/develop")),
+            remote("origin/develop"),
+        ];
+        assert_eq!(
+            compare_ref(&develop, &branches),
+            Some(branch("origin/develop"))
+        );
+        // Sigue a otro remoto (un fork que sigue a `upstream`): manda el que sigue.
+        let branches = [
+            local("develop", Some("upstream/develop")),
+            remote("upstream/develop"),
+            remote("origin/develop"),
+        ];
+        assert_eq!(
+            compare_ref(&develop, &branches),
+            Some(branch("upstream/develop"))
+        );
+        // Sin upstream configurado, `origin/<base>` si existe.
+        let branches = [local("develop", None), remote("origin/develop")];
+        assert_eq!(
+            compare_ref(&develop, &branches),
+            Some(branch("origin/develop"))
+        );
+        // Solo en el remoto.
+        assert_eq!(
+            compare_ref(&develop, &[remote("origin/develop")]),
+            Some(branch("origin/develop"))
+        );
+    }
+
+    #[test]
+    fn without_a_remote_the_local_base_is_used() {
+        let main = branch("main");
+        assert_eq!(
+            compare_ref(&main, &[local("main", None)]),
+            Some(main.clone())
+        );
+        // Su upstream ya no existe (borrada en el remoto): la local.
+        assert_eq!(
+            compare_ref(&main, &[local("main", Some("origin/main"))]),
+            Some(main.clone())
+        );
+        // Una base que es una branch remota tal cual.
+        assert_eq!(
+            compare_ref(&branch("origin/main"), &[remote("origin/main")]),
+            Some(branch("origin/main"))
+        );
+        assert_eq!(compare_ref(&main, &[local("develop", None)]), None);
     }
 
     #[test]

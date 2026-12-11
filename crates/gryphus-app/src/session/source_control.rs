@@ -126,16 +126,8 @@ impl ProjectSession {
 
         let commits = match (&branch, &base) {
             (Some(head), Some(base)) if head != base => {
-                // La base puede existir solo en el remoto (`origin/main`).
-                let has_local = names.iter().any(|n| n == base.as_str());
-                let range_base = if has_local {
-                    Some(base.clone())
-                } else {
-                    BranchName::parse(&format!("origin/{}", base.as_str()))
-                        .ok()
-                        .filter(|r| names.iter().any(|n| n == r.as_str()))
-                };
-                match range_base {
+                // Contra la base del remoto, no una copia local atrasada.
+                match hosting::compare_ref(base, &branches) {
                     Some(r) => match git.log_since(&path, &r, BRANCH_COMMITS_SHOWN) {
                         Ok(commits) => commits,
                         Err(e) if e.kind == PortErrorKind::NotFound => Vec::new(),

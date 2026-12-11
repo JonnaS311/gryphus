@@ -460,6 +460,17 @@ pub struct FileDiffDto {
     pub path: String,
     pub binary: bool,
     pub hunks: Vec<HunkDto>,
+    /// `Some` si su diff no se envió por tamaño: `hunks` va vacío y aquí van
+    /// sus cifras.
+    #[serde(default)]
+    pub omitted: Option<LineCountsDto>,
+}
+
+/// Líneas añadidas y eliminadas de un archivo del diff.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct LineCountsDto {
+    pub added: u32,
+    pub removed: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

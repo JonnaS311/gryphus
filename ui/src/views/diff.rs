@@ -7,6 +7,8 @@
 //!   diff se muestra en ese mismo orden.
 //! - Ctrl+F (⌘F) abre una barra para buscar texto en el diff (`find`): Enter y
 //!   Mayús+Enter recorren los aciertos, Esc la cierra.
+//! - Un diff grande no se pinta entero (`diff_budget`): los archivos que no caben
+//!   salen plegados, con un botón para verlos.
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -18,6 +20,7 @@ use leptos::task::spawn_local;
 use crate::bridge::dom;
 use crate::bridge::highlight as bridge_highlight;
 use crate::bridge::icons as bridge_icons;
+use crate::diff_budget::{self, Shown};
 use crate::diff_tree::{self, TreeRow};
 use crate::find;
 use crate::icons;
@@ -90,12 +93,15 @@ pub fn DiffView() -> impl IntoView {
 
     // Memo: reorganizar las columnas sin mostrar u ocultar el diff no lo recarga.
     let shown = Memo::new(move |_| store.center.with(|c| c.is_visible(CenterView::Diff)));
+    // Archivos plegados por tamaño que el usuario pidió ver.
+    let expanded = RwSignal::new(HashSet::<String>::new());
 
     // Otro worktree: su selección, avisos y PR no son los de este.
     Effect::new(move |prev: Option<Option<u64>>| {
         let wt = store.active_worktree.get();
         if prev.is_some_and(|p| p != wt) {
             ctx.excluded.set(HashSet::new());
+            expanded.set(HashSet::new());
             ctx.notice.set(None);
             ctx.pr.set(PrLookup::Unknown);
             ctx.dialog.set(false);
@@ -176,7 +182,7 @@ pub fn DiffView() -> impl IntoView {
 
     // Al volver a la app (p. ej. tras fusionar la PR en el navegador) se vuelve a
     // preguntar: así aparece "Archivar feature" sin cambiar de worktree.
-    let _focus = window_event_listener(leptos::ev::focus, move |_| {
+    let focus = window_event_listener(leptos::ev::focus, move |_| {
         if pr_key.with_untracked(|k| k.as_ref().is_some_and(|(_, _, published)| *published)) {
             ctx.pr_tick.update(|t| *t += 1);
         }
@@ -215,8 +221,12 @@ pub fn DiffView() -> impl IntoView {
             }
             let _ = loaded.try_set(true);
             match res {
+                // El mismo diff otra vez (cualquier cambio en disco lo recarga) no se
+                // vuelve a pintar: repintarlo entero cuesta y pliega lo desplegado.
                 Ok(d) => {
-                    let _ = set_diff.try_set(Some(d));
+                    if diff.try_with_untracked(|cur| cur.as_ref() != Some(&d)) == Some(true) {
+                        let _ = set_diff.try_set(Some(d));
+                    }
                 }
                 Err(e) => {
                     // No dejar a la vista el diff anterior como si fuera de este worktree.
@@ -253,6 +263,34 @@ pub fn DiffView() -> impl IntoView {
         })
     };
     let file_count = Memo::new(move |_| diff.with(|d| d.as_ref().map_or(0, |d| d.files.len())));
+    // Cómo se muestra cada archivo: un diff grande no se pinta entero.
+    let plan = Memo::new(move |_| {
+        let order = tree.with(|rows| diff_tree::file_order(rows));
+        diff.with(|d| {
+            let Some(d) = d else {
+                return HashMap::new();
+            };
+            let files: Vec<diff_budget::Entry> = order
+                .iter()
+                .map(|&i| {
+                    let f = &d.files[i];
+                    diff_budget::Entry {
+                        path: &f.path,
+                        lines: f.hunks.iter().map(|h| h.lines.len()).sum(),
+                        omitted: f.omitted.is_some(),
+                    }
+                })
+                .collect();
+            let shown = expanded.with(|ex| diff_budget::plan(&files, ex));
+            files
+                .iter()
+                .zip(shown)
+                .map(|(f, s)| (f.path.to_owned(), s))
+                .collect::<HashMap<String, Shown>>()
+        })
+    });
+    let omitted_count =
+        Memo::new(move |_| plan.with(|p| p.values().filter(|s| **s == Shown::Omitted).count()));
 
     // ── Búsqueda ────────────────────────────────────────────────────────────
     let find_open = RwSignal::new(false);
@@ -318,6 +356,20 @@ pub fn DiffView() -> impl IntoView {
             request_animation_frame(dom::reveal_find_hit);
         }
     });
+    // El acierto actual en un archivo plegado lo despliega: si no, no se vería.
+    Effect::new(move |_| {
+        let Some(i) = current_hit.get() else {
+            return;
+        };
+        let Some(path) = hits.with(|h| h.get(i).map(|h| h.0.clone())) else {
+            return;
+        };
+        if plan.with(|p| matches!(p.get(&path), Some(Shown::Folded { .. }))) {
+            expanded.update(|e| {
+                e.insert(path);
+            });
+        }
+    });
     let open_find = move || {
         find_open.set(true);
         request_animation_frame(|| dom::focus_and_select(FIND_INPUT));
@@ -330,7 +382,7 @@ pub fn DiffView() -> impl IntoView {
             current.set(find::step(at, total, step));
         }
     };
-    let _keys = window_event_listener(leptos::ev::keydown, move |ev| {
+    let keys = window_event_listener(leptos::ev::keydown, move |ev| {
         if store.view.get_untracked() != CenterView::Diff
             || store.confirm.with_untracked(Option::is_some)
             || store.finder_open.get_untracked()
@@ -341,6 +393,11 @@ pub fn DiffView() -> impl IntoView {
         }
         ev.prevent_default();
         open_find();
+    });
+    // `window_event_listener` no se quita solo al desmontar.
+    on_cleanup(move || {
+        focus.remove();
+        keys.remove();
     });
     let count = move || match (total.get(), current_hit.get()) {
         (0, _) if query.with(String::is_empty) => String::new(),
@@ -491,16 +548,32 @@ pub fn DiffView() -> impl IntoView {
                 </nav>
             </aside>
             <div class="diff">
+                <Show when=move || omitted_count.get() != 0>
+                    <p class="diff-too-big" id="diff-too-big" role="status">
+                        {move || {
+                            let n = omitted_count.get();
+                            let base = match mode.get() {
+                                DiffMode::Branch => {
+                                    format!(" ¿Está desactualizada la rama {}?", base_label())
+                                }
+                                DiffMode::Changes => String::new(),
+                            };
+                            format!(
+                                "Diff demasiado grande: {n} {} sin sus líneas.{base}",
+                                if n == 1 { "archivo se muestra" } else { "archivos se muestran" },
+                            )
+                        }}
+                    </p>
+                </Show>
+                // Por archivo y con su huella como clave: al recargar (un agente
+                // editando) solo se repintan los archivos que cambiaron, no el diff entero.
+                <For
+                    each=files_in_order
+                    key=|file| (file.path.clone(), logic::diff_file_key(file))
+                    children=move |file| view! { <DiffFile file plan expanded/> }
+                />
                 {move || {
-                    let files = files_in_order();
-                    if !files.is_empty() {
-                        return files
-                            .into_iter()
-                            .map(|file| view! { <DiffFile file/> })
-                            .collect_view()
-                            .into_any();
-                    }
-                    if !loaded.get() {
+                    if has_files.get() || !loaded.get() {
                         return ().into_any();
                     }
                     if store.active_worktree.with(Option::is_none) {
@@ -810,11 +883,63 @@ fn file_anchor(path: &str) -> String {
     format!("diff-file:{path}")
 }
 
+/// Un archivo del diff. Según `plan` (`diff_budget`) se pinta entero o plegado,
+/// con un botón que lo añade a `expanded`.
 #[component]
-fn DiffFile(file: FileDiffDto) -> impl IntoView {
+fn DiffFile(
+    file: FileDiffDto,
+    plan: Memo<HashMap<String, Shown>>,
+    expanded: RwSignal<HashSet<String>>,
+) -> impl IntoView {
     let store = expect_context::<Store>();
     let (added, removed) = logic::diff_counts(&file);
     let path = StoredValue::new(file.path.clone());
+    let lines: usize = file.hunks.iter().map(|h| h.lines.len()).sum();
+    // Solo los que cambian de estado se repintan al desplegar uno.
+    let shown = Memo::new(move |_| {
+        path.with_value(|p| plan.with(|plan| plan.get(p).copied()))
+            .unwrap_or(Shown::Folded { lines })
+    });
+    let binary = file.binary;
+    let hunks = StoredValue::new(file.hunks);
+    let body = move || {
+        if binary {
+            return view! { <p class="hint">"Archivo binario"</p> }.into_any();
+        }
+        match shown.get() {
+            Shown::Full => hunks.with_value(|hunks| {
+                hunks
+                    .iter()
+                    .cloned()
+                    .enumerate()
+                    .map(|(index, hunk)| view! { <DiffHunk path=path.get_value() index hunk/> })
+                    .collect_view()
+                    .into_any()
+            }),
+            Shown::Folded { lines } => view! {
+                <div class="diff-folded">
+                    <span class="muted">{format!("Diff grande: {lines} líneas sin mostrar.")}</span>
+                    <button
+                        class="link diff-show"
+                        on:click=move |_| {
+                            expanded.update(|e| {
+                                e.insert(path.get_value());
+                            })
+                        }
+                    >
+                        "Mostrar"
+                    </button>
+                </div>
+            }
+            .into_any(),
+            Shown::Omitted => view! {
+                <p class="hint diff-omitted">
+                    "Diff demasiado grande para mostrarlo aquí: ábrelo en el editor."
+                </p>
+            }
+            .into_any(),
+        }
+    };
     let open = move |_| {
         if let Some(worktree) = store.active_worktree.get_untracked() {
             store.open_file.set(Some(OpenFile {
@@ -874,17 +999,7 @@ fn DiffFile(file: FileDiffDto) -> impl IntoView {
                     {move || if copied.get() { check_icon().into_any() } else { copy_icon().into_any() }}
                 </button>
             </summary>
-            {if file.binary {
-                view! { <p class="hint">"Archivo binario"</p> }.into_any()
-            } else {
-                let name = file.path.clone();
-                file.hunks
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, hunk)| view! { <DiffHunk path=name.clone() index hunk/> })
-                    .collect_view()
-                    .into_any()
-            }}
+            {body}
         </details>
     }
 }

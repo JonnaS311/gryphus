@@ -17,8 +17,9 @@ pub use agents::{
 };
 pub use fs::{DirEntry, EntryKind, FileContent, FsChangeSink, FsPort};
 pub use git::{
-    Branch, CommitRequest, CommitSummary, Diff, DiffBase, DiffLine, FileDiff, FileState,
-    FileStatus, GitPort, Hunk, NewWorktree, PushOutcome, RepoInfo, WorktreeInfo,
+    Branch, CommitRequest, CommitSummary, Diff, DiffBase, DiffLimits, DiffLine, FileDiff,
+    FileState, FileStatus, GitPort, Hunk, LineCounts, NewWorktree, PushOutcome, RepoInfo,
+    WorktreeInfo,
 };
 pub use hosting::{HostingPort, NewPullRequest, PullRequest, PullRequestState};
 pub use store::StorePort;

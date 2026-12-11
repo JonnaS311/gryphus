@@ -9,9 +9,9 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gryphus_core::ports::{
-    AgentChunk, AgentExit, AgentRuntimePort, Branch, ChunkSink, Diff, DiffBase, DirEntry,
-    FileContent, FileStatus, FsPort, GitPort, HostingPort, NewWorktree, PortError, PortErrorKind,
-    SessionQuery, SpawnSpec, StorePort, Subscription, TermSize,
+    AgentChunk, AgentExit, AgentRuntimePort, Branch, ChunkSink, Diff, DiffBase, DiffLimits,
+    DirEntry, FileContent, FileStatus, FsPort, GitPort, HostingPort, NewWorktree, PortError,
+    PortErrorKind, SessionQuery, SpawnSpec, StorePort, Subscription, TermSize,
 };
 use gryphus_core::{
     AgentId, AgentName, AgentSession, AgentStatus, BranchName, Config, DomainError, DomainEvent,
@@ -62,6 +62,15 @@ pub const AGENT_STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Cada cuánto se mira si ya terminaron.
 const AGENT_STOP_POLL: Duration = Duration::from_millis(20);
+
+/// Cuánto diff se entrega a la UI (ver [`DiffLimits`]). Contra una base muy
+/// atrasada, "toda la branch" puede ser de millones de líneas: la vista web se
+/// quedaba sin memoria intentando recibirlo y pintarlo. Lo que pasa de aquí se
+/// muestra solo con su ruta y sus cifras.
+pub const DIFF_LIMITS: DiffLimits = DiffLimits {
+    max_file_lines: 10_000,
+    max_total_lines: 50_000,
+};
 
 /// Resumen git para la barra de estado y el panel izquierdo.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -575,9 +584,20 @@ impl ProjectSession {
         Ok(self.inner.ports.git.status(&path)?)
     }
 
+    /// Diff del worktree, acotado a [`DIFF_LIMITS`]. "Toda la branch" se compara
+    /// con la base del remoto ([`hosting::compare_ref`]), como la pull request.
     pub fn git_diff(&self, worktree: WorktreeId, base: &DiffBase) -> AppResult<Diff> {
         let path = self.inner.worktree_path(worktree)?;
-        Ok(self.inner.ports.git.diff(&path, base)?)
+        let base = match base {
+            DiffBase::Head => DiffBase::Head,
+            DiffBase::MergeBase(b) => {
+                let branches = self.inner.ports.git.list_branches(&self.inner.root)?;
+                DiffBase::MergeBase(
+                    crate::hosting::compare_ref(b, &branches).unwrap_or_else(|| b.clone()),
+                )
+            }
+        };
+        Ok(self.inner.ports.git.diff(&path, &base)?.limit(DIFF_LIMITS))
     }
 
     pub fn git_overview(&self) -> AppResult<GitOverview> {

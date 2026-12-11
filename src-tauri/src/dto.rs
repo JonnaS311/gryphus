@@ -166,6 +166,10 @@ pub fn diff(d: Diff) -> DiffDto {
             .map(|f| FileDiffDto {
                 path: f.path.as_str().to_owned(),
                 binary: f.binary,
+                omitted: f.omitted.map(|c| LineCountsDto {
+                    added: c.added,
+                    removed: c.removed,
+                }),
                 hunks: f
                     .hunks
                     .into_iter()

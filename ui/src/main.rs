@@ -7,6 +7,7 @@
 
 mod app;
 mod bridge;
+mod diff_budget;
 mod diff_tree;
 mod dnd;
 mod find;

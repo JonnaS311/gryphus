@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gryphus_app::{AppError, Ports, ProjectSession, WorktreeChoice};
+use gryphus_app::{AppError, Ports, ProjectSession, WorktreeChoice, DIFF_LIMITS};
 use gryphus_core::ports::{
     AgentChunk, AgentExit, DiffBase, FileContent, FileState, GitPort, NewWorktree, PortError,
     PortErrorKind, StorePort,
@@ -1171,6 +1171,88 @@ fn git_queries_resolve_the_worktree() {
         .branches
         .iter()
         .any(|b| b.name.as_str() == "feat/login"));
+}
+
+/// Contra una base muy atrasada el diff de la branch puede tener millones de
+/// líneas: la vista web se quedaba sin memoria. Llega acotado, con todos los
+/// archivos y sus cifras.
+#[test]
+fn a_huge_branch_diff_is_bounded() {
+    let w = World::new();
+    let s = w.open();
+    let (_, wt) = new_feature(&s, "enorme");
+    let path = wt_path(&s, wt);
+    let big = "x\n".repeat(DIFF_LIMITS.max_file_lines + 1);
+    w.git.write_file(&path, "big.txt", &big);
+    // Muchos archivos medianos que, juntos, pasan del total (dejando un hueco).
+    let chunk = DIFF_LIMITS.max_file_lines / 2 - 1;
+    let medium = "y\n".repeat(chunk);
+    let many = DIFF_LIMITS.max_total_lines / chunk + 3;
+    for i in 0..many {
+        w.git.write_file(&path, &format!("m/{i:03}.txt"), &medium);
+    }
+    w.git.write_file(&path, "small.txt", "z\n");
+    w.git.commit_all(&path, "mucho trabajo");
+
+    let diff = s
+        .git_diff(wt, &DiffBase::MergeBase(BranchName::parse("main").unwrap()))
+        .unwrap();
+    assert_eq!(
+        diff.files.len(),
+        many + 2,
+        "todos los archivos siguen en la lista"
+    );
+    let lines: usize = diff.files.iter().map(|f| f.line_count()).sum();
+    assert!(lines <= DIFF_LIMITS.max_total_lines, "{lines} líneas");
+
+    let file = |p: &str| diff.files.iter().find(|f| f.path.as_str() == p).unwrap();
+    let big = file("big.txt");
+    assert!(big.hunks.is_empty());
+    assert_eq!(big.counts().added as usize, DIFF_LIMITS.max_file_lines + 1);
+    assert!(
+        file("small.txt").omitted.is_none(),
+        "lo pequeño sigue cabiendo"
+    );
+    assert!(diff
+        .files
+        .iter()
+        .any(|f| f.path.as_str().starts_with("m/") && f.omitted.is_some()));
+}
+
+/// Lo que congelaba la vista sin ser un diff "enorme" de verdad: la `main` local
+/// sin `git pull` y una branch creada desde `origin/main`. Contra la local, el diff
+/// y los commits de la branch arrastraban todo lo publicado por otros; contra la
+/// base del remoto (la de la pull request) solo queda lo suyo.
+#[test]
+fn branch_work_is_compared_with_the_remote_base_not_a_stale_local_copy() {
+    let w = World::new();
+    w.git.add_remote("git@github.com:org/repo.git");
+    w.git.set_remote_head("main");
+    w.git
+        .commit_on_remote("main", "de-otros.txt", "publicado por otros\n");
+    let s = w.open();
+    let f = s
+        .create_feature(
+            "login",
+            WorktreeChoice::New {
+                base: Some("origin/main".into()),
+            },
+        )
+        .unwrap();
+    let wt = s.project().feature(f).unwrap().worktrees()[0];
+    let path = wt_path(&s, wt);
+    w.git.write_file(&path, "mio.txt", "mío\n");
+    w.git.commit_all(&path, "feat: lo mío");
+
+    let main = BranchName::parse("main").unwrap();
+    let diff = s.git_diff(wt, &DiffBase::MergeBase(main)).unwrap();
+    let paths: Vec<&str> = diff.files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(paths, ["mio.txt"], "solo el trabajo de la branch");
+
+    let status = s.branch_status(wt, None).unwrap();
+    assert_eq!(status.base.unwrap().as_str(), "main");
+    let subjects: Vec<&str> = status.commits.iter().map(|c| c.subject.as_str()).collect();
+    assert_eq!(subjects, ["feat: lo mío"]);
 }
 
 #[test]

@@ -241,6 +241,7 @@ pub(crate) fn unified_diff(text: &str) -> Vec<FileDiff> {
                 old_path: None,
                 binary: p.binary,
                 hunks: p.hunks,
+                omitted: None,
             });
         }
     }

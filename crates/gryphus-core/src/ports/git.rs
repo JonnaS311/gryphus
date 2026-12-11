@@ -84,6 +84,72 @@ pub struct FileDiff {
     pub old_path: Option<RelPath>,
     pub binary: bool,
     pub hunks: Vec<Hunk>,
+    /// `Some` si su diff se dejó fuera por tamaño ([`Diff::limit`]): `hunks`
+    /// queda vacío y aquí quedan las cifras del diff completo.
+    pub omitted: Option<LineCounts>,
+}
+
+/// Líneas añadidas y eliminadas de un archivo del diff.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LineCounts {
+    pub added: u32,
+    pub removed: u32,
+}
+
+/// Cuánto diff se entrega a la UI. Pintar un diff enorme (p. ej. contra una
+/// branch base muy atrasada: miles de archivos, millones de líneas) dejaba la
+/// vista web sin memoria y congelada.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiffLimits {
+    /// Un archivo con más líneas de diff que estas se omite entero.
+    pub max_file_lines: usize,
+    /// Líneas en total; los archivos que ya no caben se omiten.
+    pub max_total_lines: usize,
+}
+
+impl FileDiff {
+    /// Líneas de diff (contexto incluido): lo que cuesta mostrarlo.
+    pub fn line_count(&self) -> usize {
+        self.hunks.iter().map(|h| h.lines.len()).sum()
+    }
+
+    /// Líneas añadidas y eliminadas, también si su diff se omitió.
+    pub fn counts(&self) -> LineCounts {
+        if let Some(counts) = self.omitted {
+            return counts;
+        }
+        let mut counts = LineCounts::default();
+        for line in self.hunks.iter().flat_map(|h| &h.lines) {
+            match line {
+                DiffLine::Added(_) => counts.added += 1,
+                DiffLine::Removed(_) => counts.removed += 1,
+                DiffLine::Context(_) => {}
+            }
+        }
+        counts
+    }
+}
+
+impl Diff {
+    /// Deja el diff dentro de `limits`: los archivos que se pasan conservan su
+    /// ruta y sus cifras, pero no sus líneas. Se recorre en orden y un archivo
+    /// que no cabe no impide que quepan los siguientes, más pequeños.
+    pub fn limit(mut self, limits: DiffLimits) -> Self {
+        let mut used = 0usize;
+        for file in &mut self.files {
+            let lines = file.line_count();
+            if lines == 0 {
+                continue;
+            }
+            if lines > limits.max_file_lines || used + lines > limits.max_total_lines {
+                file.omitted = Some(file.counts());
+                file.hunks = Vec::new();
+            } else {
+                used += lines;
+            }
+        }
+        self
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,4 +241,119 @@ pub trait GitPort: Send + Sync {
     /// URL del remoto al que publica la branch del worktree (el de su upstream,
     /// `origin` o el único que haya). `None` sin remotos.
     fn remote_url(&self, worktree: &Path) -> PortResult<Option<String>>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LIMITS: DiffLimits = DiffLimits {
+        max_file_lines: 10,
+        max_total_lines: 20,
+    };
+
+    /// Archivo con `added` líneas añadidas y `removed` eliminadas en un hunk.
+    fn file(path: &str, added: usize, removed: usize) -> FileDiff {
+        let lines = (0..added)
+            .map(|i| DiffLine::Added(format!("+{i}")))
+            .chain((0..removed).map(|i| DiffLine::Removed(format!("-{i}"))))
+            .collect();
+        FileDiff {
+            path: RelPath::parse(path).unwrap(),
+            old_path: None,
+            binary: false,
+            hunks: vec![Hunk {
+                old_start: 1,
+                old_lines: removed as u32,
+                new_start: 1,
+                new_lines: added as u32,
+                lines,
+            }],
+            omitted: None,
+        }
+    }
+
+    fn shown(diff: &Diff) -> Vec<&str> {
+        diff.files
+            .iter()
+            .filter(|f| f.omitted.is_none())
+            .map(|f| f.path.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn a_small_diff_is_left_untouched() {
+        let diff = Diff {
+            files: vec![file("a", 3, 1), file("b", 5, 5)],
+        };
+        assert_eq!(diff.clone().limit(LIMITS), diff);
+    }
+
+    #[test]
+    fn a_file_over_the_per_file_limit_keeps_its_counts_but_not_its_lines() {
+        let diff = Diff {
+            files: vec![file("big", 8, 3), file("small", 2, 0)],
+        }
+        .limit(LIMITS);
+        let big = &diff.files[0];
+        assert!(big.hunks.is_empty());
+        assert_eq!(
+            big.omitted,
+            Some(LineCounts {
+                added: 8,
+                removed: 3
+            })
+        );
+        assert_eq!(big.counts(), big.omitted.unwrap());
+        assert_eq!(shown(&diff), ["small"]);
+    }
+
+    #[test]
+    fn once_the_total_is_spent_bigger_files_are_omitted_and_smaller_ones_still_fit() {
+        let diff = Diff {
+            files: vec![
+                file("a", 9, 0),
+                file("b", 9, 0),
+                file("c", 9, 0), // 27 > 20: fuera
+                file("d", 2, 0), // 20: cabe
+                file("e", 1, 0), // 21: fuera
+            ],
+        }
+        .limit(LIMITS);
+        assert_eq!(shown(&diff), ["a", "b", "d"]);
+        let kept: usize = diff.files.iter().map(FileDiff::line_count).sum();
+        assert!(kept <= LIMITS.max_total_lines);
+        // Todos los archivos siguen en la lista, con sus cifras.
+        assert_eq!(diff.files.len(), 5);
+        assert!(diff.files.iter().all(|f| f.counts().added > 0));
+    }
+
+    #[test]
+    fn binary_files_are_not_counted() {
+        let mut bin = file("img.png", 0, 0);
+        bin.binary = true;
+        bin.hunks.clear();
+        let diff = Diff {
+            files: vec![bin, file("a", 10, 0), file("b", 10, 0)],
+        }
+        .limit(LIMITS);
+        assert_eq!(shown(&diff), ["img.png", "a", "b"]);
+        assert!(diff.files[0].binary);
+    }
+
+    #[test]
+    fn a_huge_diff_ends_up_bounded() {
+        // Lo que congelaba la vista: miles de archivos contra una base muy atrasada.
+        let limits = DiffLimits {
+            max_file_lines: 2_000,
+            max_total_lines: 10_000,
+        };
+        let files = (0..2_000)
+            .map(|i| file(&format!("dir/f{i}.py"), 400 + i % 7, 50))
+            .collect();
+        let diff = Diff { files }.limit(limits);
+        let kept: usize = diff.files.iter().map(FileDiff::line_count).sum();
+        assert!(kept <= limits.max_total_lines, "{kept} líneas");
+        assert_eq!(diff.files.len(), 2_000);
+    }
 }
