@@ -49,6 +49,18 @@ fn explorer_dir(store: Store, row: Option<(String, bool)>) -> Option<FileDrop> {
     Some(FileDrop::Explorer { worktree, dir })
 }
 
+/// La terminal del sistema acepta rutas si hay una abierta y viva.
+fn shell_target(store: Store) -> Option<FileDrop> {
+    let id = store.active_terminal.get_untracked()?;
+    store
+        .terminals
+        .with_untracked(|ts| {
+            ts.iter()
+                .any(|t| t.id == id && t.status == gryphus_ipc::TerminalStatusDto::Running)
+        })
+        .then_some(FileDrop::Shell)
+}
+
 /// Destino bajo el punto, si acepta archivos.
 fn target_at(store: Store, pos: &Position) -> Option<FileDrop> {
     match hit_test(pos.x, pos.y)? {
@@ -56,6 +68,7 @@ fn target_at(store: Store, pos: &Position) -> Option<FileDrop> {
             .selected_agent
             .get_untracked()
             .map(|_| FileDrop::Terminal),
+        Hit::Shell => shell_target(store),
         // El editor solo abre archivos del worktree (arrastrados desde el explorador).
         Hit::Editor => None,
         Hit::Explorer(row) => explorer_dir(store, row),
@@ -70,6 +83,7 @@ pub fn entry_target(store: Store, drag: &EntryDrag, x: f64, y: f64) -> Option<Fi
             .selected_agent
             .get_untracked()
             .map(|_| FileDrop::Terminal),
+        Hit::Shell => shell_target(store),
         Hit::Editor => (!drag.is_dir).then_some(FileDrop::Editor),
         Hit::Explorer(row) => explorer_dir(store, row).filter(|t| {
             matches!(t, FileDrop::Explorer { worktree, dir }
@@ -99,6 +113,9 @@ pub fn register(store: Store) {
                 store
                     .terminal_paste
                     .set(Some(logic::terminal_paths(&p.paths)));
+            }
+            Some(FileDrop::Shell) => {
+                store.shell_paste.set(Some(logic::terminal_paths(&p.paths)));
             }
             Some(FileDrop::Explorer { worktree, dir }) => store.import(worktree, dir, p.paths),
             Some(FileDrop::Editor) | None => {}

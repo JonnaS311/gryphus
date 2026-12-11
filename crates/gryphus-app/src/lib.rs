@@ -12,9 +12,13 @@
 mod activity;
 mod create;
 mod error;
+pub mod hosting;
 mod session;
 mod watch;
 
 pub use create::{create_project, project_dir_name, PROJECT_NAME_MAX};
 pub use error::{AppError, AppResult};
-pub use session::{GitOverview, Ports, ProjectSession, WorktreeChoice, AGENT_STOP_TIMEOUT};
+pub use session::{
+    BranchStatus, GitOverview, Ports, ProjectSession, PullRequestDraft, TerminalInfo,
+    TerminalLaunch, WorktreeChoice, AGENT_STOP_TIMEOUT, BRANCH_COMMITS_SHOWN,
+};

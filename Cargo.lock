@@ -1879,6 +1879,7 @@ dependencies = [
  "gryphus-core",
  "gryphus-fs",
  "gryphus-git",
+ "gryphus-github",
  "gryphus-ipc",
  "gryphus-platform",
  "gryphus-store",
@@ -1921,6 +1922,16 @@ dependencies = [
  "criterion",
  "gryphus-core",
  "gryphus-testkit",
+]
+
+[[package]]
+name = "gryphus-github"
+version = "0.4.1"
+dependencies = [
+ "gryphus-core",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

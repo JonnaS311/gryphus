@@ -7,6 +7,7 @@
 pub mod agents;
 pub mod fs;
 pub mod git;
+pub mod hosting;
 pub mod store;
 pub mod threads;
 
@@ -16,9 +17,10 @@ pub use agents::{
 };
 pub use fs::{DirEntry, EntryKind, FileContent, FsChangeSink, FsPort};
 pub use git::{
-    Branch, Diff, DiffBase, DiffLine, FileDiff, FileState, FileStatus, GitPort, Hunk, NewWorktree,
-    RepoInfo, WorktreeInfo,
+    Branch, CommitRequest, CommitSummary, Diff, DiffBase, DiffLine, FileDiff, FileState,
+    FileStatus, GitPort, Hunk, NewWorktree, PushOutcome, RepoInfo, WorktreeInfo,
 };
+pub use hosting::{HostingPort, NewPullRequest, PullRequest, PullRequestState};
 pub use store::StorePort;
 pub use threads::{DefaultThreads, ThreadRole, ThreadTuning};
 
@@ -129,9 +131,10 @@ mod tests {
             _: Option<&dyn FsPort>,
             _: Option<&dyn StorePort>,
             _: Option<&dyn crate::EventSink>,
+            _: Option<&dyn HostingPort>,
         ) {
         }
-        accepts(None, None, None, None, None);
+        accepts(None, None, None, None, None, None);
     }
 
     #[test]

@@ -95,11 +95,8 @@ pub fn App() -> impl IntoView {
         if !crate::bridge::dom::primary_mod(&ev) {
             return;
         }
-        let view = match ev.key().as_str() {
-            "1" => CenterView::Agent,
-            "2" => CenterView::Editor,
-            "3" => CenterView::Diff,
-            _ => return,
+        let Some(view) = CenterView::from_digit(ev.key().as_str()) else {
+            return;
         };
         ev.prevent_default();
         store.show_view(view);
@@ -165,11 +162,16 @@ fn register_events(store: Store) {
             store.bump_git();
         }
     });
+    listen(event::TERMINALS_CHANGED, move |_: ()| {
+        store.refresh_terminals()
+    });
 }
 
 #[component]
 fn Workspace() -> impl IntoView {
     let store = expect_context::<Store>();
+    // Las terminales viven en el backend mientras el proyecto está abierto.
+    store.refresh_terminals();
 
     // Status y resumen git del worktree activo; se recargan con cada `git:changed`.
     // Las respuestas pueden llegar desordenadas (ráfagas de eventos, cambio de

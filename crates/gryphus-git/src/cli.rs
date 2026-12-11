@@ -1,6 +1,7 @@
 //! Ejecución del binario `git` y clasificación de sus errores.
 
 use std::ffi::OsStr;
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
@@ -59,8 +60,12 @@ impl CliGit {
         if out.status.success() {
             Ok(out.stdout)
         } else {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-            Err(PortError::new(classify_failure(&stderr), stderr))
+            // Algunos fallos (`commit` sin nada que commitear) solo se explican en stdout.
+            let mut message = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+            if message.is_empty() {
+                message = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            }
+            Err(PortError::new(classify_failure(&message), message))
         }
     }
 
@@ -110,12 +115,80 @@ impl CliGit {
         let out = self.output(cwd, args, false)?;
         self.checked(out)
     }
+
+    /// Mutación que recibe rutas por stdin (`--pathspec-from-file=-`), separadas por
+    /// NUL y literales (`GIT_LITERAL_PATHSPECS`): sin límite de longitud de la línea
+    /// de órdenes ni comodines o "magia" de pathspec en nombres de archivo.
+    pub(crate) fn write_paths<I, S>(&self, cwd: &Path, args: I, paths: &[u8]) -> PortResult<Vec<u8>>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        if !cwd.is_dir() {
+            return Err(PortError::new(
+                PortErrorKind::NotFound,
+                format!("no existe el directorio {}", cwd.display()),
+            ));
+        }
+        let mut child = self
+            .command(cwd, false)
+            .args(args)
+            .env("GIT_LITERAL_PATHSPECS", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => PortError::new(
+                    PortErrorKind::Unavailable,
+                    format!("no se encontró git ({:?})", self.program),
+                ),
+                _ => PortError::new(PortErrorKind::Io, e.to_string()),
+            })?;
+        if let Some(mut stdin) = child.stdin.take() {
+            // Si git termina antes de leerlo todo, su error explica por qué.
+            let _ = stdin.write_all(paths);
+        }
+        let out = child
+            .wait_with_output()
+            .map_err(|e| PortError::new(PortErrorKind::Io, e.to_string()))?;
+        self.checked(out)
+    }
 }
 
 /// Clasifica el stderr de git (con `LC_ALL=C`) en un [`PortErrorKind`].
 pub fn classify_failure(stderr: &str) -> PortErrorKind {
     let s = stderr.to_ascii_lowercase();
     let has = |needle: &str| s.contains(needle);
+    // Push: el remoto rechaza, pide credenciales o no responde.
+    if has("[rejected]") || has("non-fast-forward") || has("fetch first") {
+        return PortErrorKind::Conflict;
+    }
+    if has("authentication failed")
+        || has("could not read username")
+        || has("permission denied (publickey")
+        || has("host key verification failed")
+    {
+        return PortErrorKind::PermissionDenied;
+    }
+    if has("could not resolve host")
+        || has("unable to access")
+        || has("could not read from remote repository")
+        || has("connection refused")
+        || has("does not appear to be a git repository")
+    {
+        return PortErrorKind::Unavailable;
+    }
+    // Commit: nada que commitear entre lo pedido.
+    if has("nothing to commit")
+        || has("no changes added to commit")
+        || has("did not match any file")
+    {
+        return PortErrorKind::Conflict;
+    }
+    if has("please tell me who you are") || has("empty ident") {
+        return PortErrorKind::InvalidInput;
+    }
     if has("is already checked out")
         || has("is already used by worktree")
         || has("contains modified or untracked files")
@@ -132,6 +205,7 @@ pub fn classify_failure(stderr: &str) -> PortErrorKind {
         || has("invalid reference")
         || has("not a valid object name")
         || has("unknown revision")
+        || has("bad revision")
         || has("cannot change to")
     {
         PortErrorKind::NotFound
@@ -178,6 +252,20 @@ mod tests {
             ("fatal: '/x' is not a working tree", NotFound),
             ("fatal: invalid reference: no-existe", NotFound),
             ("fatal: Not a valid object name nada", NotFound),
+            ("fatal: bad revision 'no-existe..HEAD'", NotFound),
+            (
+                " ! [rejected]        feat/x -> feat/x (fetch first)\nerror: failed to push some refs",
+                Conflict,
+            ),
+            ("hint: Updates were rejected because the tip of your current branch is behind (non-fast-forward)", Conflict),
+            ("remote: Invalid username or password.\nfatal: Authentication failed for 'https://github.com/a/b.git/'", PermissionDenied),
+            ("fatal: could not read Username for 'https://github.com': terminal prompts disabled", PermissionDenied),
+            ("git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.", PermissionDenied),
+            ("fatal: unable to access 'https://github.com/a/b.git/': Could not resolve host: github.com", Unavailable),
+            ("fatal: '/no/existe' does not appear to be a git repository", Unavailable),
+            ("On branch main\nnothing to commit, working tree clean", Conflict),
+            ("error: pathspec 'b.txt' did not match any file(s) known to git", Conflict),
+            ("Author identity unknown\n\n*** Please tell me who you are.", InvalidInput),
             ("error: something unexpected", Io),
         ];
         for (stderr, kind) in cases {

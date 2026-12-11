@@ -1,26 +1,34 @@
 //! [`ProjectSession`]: casos de uso de un proyecto abierto.
 
 use std::collections::hash_map::RandomState;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gryphus_core::ports::{
     AgentChunk, AgentExit, AgentRuntimePort, Branch, ChunkSink, Diff, DiffBase, DirEntry,
-    FileContent, FileStatus, FsPort, GitPort, NewWorktree, PortError, PortErrorKind, SessionQuery,
-    SpawnSpec, StorePort, Subscription, TermSize,
+    FileContent, FileStatus, FsPort, GitPort, HostingPort, NewWorktree, PortError, PortErrorKind,
+    SessionQuery, SpawnSpec, StorePort, Subscription, TermSize,
 };
 use gryphus_core::{
     AgentId, AgentName, AgentSession, AgentStatus, BranchName, Config, DomainError, DomainEvent,
     EventSink, FeatureId, FeatureName, PathError, Project, ProjectId, ProviderId, RelPath,
-    SessionLaunch, WorktreeId,
+    SessionLaunch, TerminalId, WorktreeId,
 };
 
 use crate::activity::{Activity, ActivitySink, POLL_EVERY};
 use crate::error::AppResult;
 use crate::watch::WatchSink;
+
+mod source_control;
+mod terminals;
+
+pub use source_control::{BranchStatus, PullRequestDraft, BRANCH_COMMITS_SHOWN};
+use terminals::TerminalEntry;
+pub use terminals::{TerminalInfo, TerminalLaunch};
 
 /// Implementaciones de los puertos que usa una sesión (las inyecta `src-tauri`).
 #[derive(Clone)]
@@ -30,6 +38,11 @@ pub struct Ports {
     pub fs: Arc<dyn FsPort>,
     pub store: Arc<dyn StorePort>,
     pub events: Arc<dyn EventSink>,
+    /// Terminales del sistema que abre el usuario: un runtime de PTY aparte del de
+    /// los agentes (sus ids no se mezclan).
+    pub terminals: Arc<dyn AgentRuntimePort>,
+    /// Servicio que aloja el repo (pull requests).
+    pub hosting: Arc<dyn HostingPort>,
 }
 
 /// Worktree para una feature nueva.
@@ -65,11 +78,17 @@ pub(crate) struct Inner {
     /// Ordena los guardados: se toma antes que `project` y se suelta tras guardar,
     /// así una instantánea antigua nunca se escribe después de una más reciente.
     save: Mutex<()>,
+    /// Ordena las sincronizaciones con `git worktree list`: sin él, una lista
+    /// tomada antes de que otro hilo creara su worktree lo daba por desaparecido
+    /// justo antes de crear su feature (`WorktreeMissing`).
+    refresh: Mutex<()>,
     watches: Mutex<HashMap<WorktreeId, Subscription>>,
     /// Detección de "terminó y espera instrucciones" de los agentes vivos (ver `activity`).
     activity: Mutex<HashMap<AgentId, Activity>>,
     /// Suscripciones internas a la salida de cada agente vivo.
     monitors: Mutex<HashMap<AgentId, Subscription>>,
+    terminals: Mutex<BTreeMap<TerminalId, TerminalEntry>>,
+    next_terminal: AtomicU64,
 }
 
 /// Estado vivo de un proyecto. Clonar es barato (comparte el estado).
@@ -112,9 +131,12 @@ impl ProjectSession {
             config,
             project: Mutex::new(project),
             save: Mutex::new(()),
+            refresh: Mutex::new(()),
             watches: Mutex::new(HashMap::new()),
             activity: Mutex::new(HashMap::new()),
             monitors: Mutex::new(HashMap::new()),
+            terminals: Mutex::new(BTreeMap::new()),
+            next_terminal: AtomicU64::new(0),
         });
         inner.ensure_watches();
         spawn_idle_ticker(Arc::downgrade(&inner));
@@ -278,6 +300,8 @@ impl ProjectSession {
         // Tras las comprobaciones: si la eliminación no sigue, los agentes tampoco
         // se detienen; y antes de borrar los worktrees, donde trabajan.
         inner.stop_feature_agents(feature, stop_timeout)?;
+        // Igual con sus terminales: en Windows impedirían borrar el directorio.
+        inner.close_terminals_in(Some(&owned));
         if remove_worktrees {
             for (_, path) in &to_remove {
                 inner.ports.git.remove_worktree(&inner.root, path, force)?;
@@ -592,6 +616,7 @@ impl ProjectSession {
         for (_, agent) in active {
             let _ = self.inner.ports.agents.kill(agent);
         }
+        self.inner.close_terminals_in(None);
         lock(&self.inner.watches).clear();
         self.inner.mutate(|_| Ok(()))
     }
@@ -668,8 +693,9 @@ impl Inner {
     }
 
     pub(crate) fn refresh_worktrees(self: &Arc<Self>) -> AppResult<bool> {
-        let infos = self.ports.git.list_worktrees(&self.root)?;
         let changed = {
+            let _order = lock(&self.refresh);
+            let infos = self.ports.git.list_worktrees(&self.root)?;
             let mut p = lock(&self.project);
             p.sync_worktrees(&infos)
         };
@@ -999,7 +1025,9 @@ fn spawn_idle_ticker(session: Weak<Inner>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gryphus_testkit::{FakeAgentRuntime, FakeFs, FakeGit, FakeStore, RecordingEventSink};
+    use gryphus_testkit::{
+        FakeAgentRuntime, FakeFs, FakeGit, FakeHosting, FakeStore, RecordingEventSink,
+    };
 
     fn session_with(agents: &FakeAgentRuntime) -> ProjectSession {
         let git = FakeGit::new("/repo");
@@ -1011,6 +1039,8 @@ mod tests {
             fs: Arc::new(FakeFs::new("/repo")),
             store: Arc::new(FakeStore::default()),
             events: Arc::new(RecordingEventSink::default()),
+            terminals: Arc::new(FakeAgentRuntime::new()),
+            hosting: Arc::new(FakeHosting::new()),
         };
         ProjectSession::open(Path::new("/repo"), ports).unwrap()
     }

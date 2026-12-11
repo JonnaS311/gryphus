@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gryphus_app::ProjectSession;
 use gryphus_core::ports::{AgentChunk, ChunkSink, TermSize};
-use gryphus_core::{AgentId, FeatureId, ProjectId, WorktreeId};
+use gryphus_core::{AgentId, FeatureId, ProjectId, TerminalId, WorktreeId};
 use gryphus_ipc::*;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
@@ -758,6 +758,201 @@ pub async fn git_overview(
 ) -> CmdResult<GitOverviewDto> {
     with_session(&state, &window, move |s| {
         s.git_overview().map(dto::overview).map_err(dto::error)
+    })
+    .await
+}
+
+// ── Publicar: commit, push, pull request ─────────────────────────────────────
+
+#[tauri::command]
+pub async fn git_commit(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    req: CommitReq,
+) -> CmdResult<CommitDto> {
+    with_session(&state, &window, move |s| {
+        s.commit(
+            WorktreeId::from_raw(req.worktree),
+            &req.message,
+            req.paths.as_deref(),
+        )
+        .map(dto::commit)
+        .map_err(dto::error)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn git_push(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    req: WorktreeReq,
+) -> CmdResult<PushDto> {
+    with_session(&state, &window, move |s| {
+        s.push(WorktreeId::from_raw(req.worktree))
+            .map(dto::push)
+            .map_err(dto::error)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn branch_status(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    req: BranchStatusReq,
+) -> CmdResult<BranchStatusDto> {
+    with_session(&state, &window, move |s| {
+        s.branch_status(WorktreeId::from_raw(req.worktree), req.base.as_deref())
+            .map(dto::branch_status)
+            .map_err(dto::error)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn pull_request(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    req: WorktreeReq,
+) -> CmdResult<Option<PullRequestDto>> {
+    with_session(&state, &window, move |s| {
+        s.pull_request(WorktreeId::from_raw(req.worktree))
+            .map(|pr| pr.map(dto::pull_request))
+            .map_err(dto::error)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn create_pull_request(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    req: CreatePullRequestReq,
+) -> CmdResult<PullRequestDto> {
+    with_session(&state, &window, move |s| {
+        let draft = gryphus_app::PullRequestDraft {
+            title: req.title,
+            body: req.body,
+            base: req.base,
+            draft: req.draft,
+        };
+        s.create_pull_request(WorktreeId::from_raw(req.worktree), draft)
+            .map(dto::pull_request)
+            .map_err(dto::error)
+    })
+    .await
+}
+
+// ── Terminales ───────────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub async fn list_shells(state: State<'_, AppState>) -> CmdResult<Vec<ShellDto>> {
+    let shells = state.shells();
+    Ok(shells.iter().map(dto::shell).collect())
+}
+
+#[tauri::command]
+pub async fn open_terminal(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    req: OpenTerminalReq,
+) -> CmdResult<TerminalDto> {
+    let shells = state.shells();
+    let shell = dto::pick_shell(&shells, req.shell.as_deref())?.clone();
+    with_session(&state, &window, move |s| {
+        let launch = gryphus_app::TerminalLaunch {
+            name: shell.name,
+            program: shell.program,
+            args: shell.args,
+        };
+        let size = TermSize {
+            cols: req.cols.max(1),
+            rows: req.rows.max(1),
+        };
+        let id = s
+            .open_terminal(WorktreeId::from_raw(req.worktree), launch, size)
+            .map_err(dto::error)?;
+        s.terminals()
+            .into_iter()
+            .find(|t| t.id == id)
+            .map(dto::terminal)
+            .ok_or_else(|| internal("la terminal recién abierta no aparece"))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn list_terminals(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<TerminalDto>> {
+    let s = session(&state, &window)?;
+    Ok(s.terminals().into_iter().map(dto::terminal).collect())
+}
+
+#[tauri::command]
+pub fn terminal_input(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    req: TerminalInputReq,
+) -> CmdResult<()> {
+    session(&state, &window)?
+        .terminal_input(TerminalId::from_raw(req.terminal), req.data.as_bytes())
+        .map_err(dto::error)
+}
+
+#[tauri::command]
+pub fn terminal_resize(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    req: TerminalResizeReq,
+) -> CmdResult<()> {
+    session(&state, &window)?
+        .terminal_resize(
+            TerminalId::from_raw(req.terminal),
+            TermSize {
+                cols: req.cols.max(1),
+                rows: req.rows.max(1),
+            },
+        )
+        .map_err(dto::error)
+}
+
+/// Conecta la vista Terminal de la ventana a una terminal (sustituye la anterior).
+#[tauri::command]
+pub fn attach_terminal(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    req: TerminalReq,
+    channel: Channel<InvokeResponseBody>,
+) -> CmdResult<()> {
+    let s = session(&state, &window)?;
+    state.detach_terminal(window.label());
+    let sub = s
+        .attach_terminal(
+            TerminalId::from_raw(req.terminal),
+            Arc::new(ChannelSink(channel)),
+        )
+        .map_err(dto::error)?;
+    state.attach_terminal(window.label(), sub);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn detach_terminal(window: WebviewWindow, state: State<'_, AppState>) {
+    state.detach_terminal(window.label());
+}
+
+#[tauri::command]
+pub async fn close_terminal(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    req: TerminalReq,
+) -> CmdResult<()> {
+    with_session(&state, &window, move |s| {
+        s.close_terminal(TerminalId::from_raw(req.terminal))
+            .map_err(dto::error)
     })
     .await
 }

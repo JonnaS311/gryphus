@@ -36,6 +36,7 @@ gryphus-core = { workspace = true }
 gryphus-app = { workspace = true }
 gryphus-ipc = { workspace = true }
 gryphus-git = { workspace = true }
+gryphus-github = { workspace = true }
 gryphus-agents = { workspace = true }
 gryphus-fs = { workspace = true }
 gryphus-store = { workspace = true }

@@ -174,6 +174,13 @@ impl Fixture {
         self
     }
 
+    /// La app usa la misma configuración de git que el repo de pruebas (autor de
+    /// los commits incluido): sin ella, un commit desde la UI falla en CI.
+    pub fn with_repo_git_config(mut self) -> Self {
+        self.env.extend(self.repo.git_env());
+        self
+    }
+
     pub fn root(&self) -> String {
         self.repo.root().to_string_lossy().into_owned()
     }
@@ -746,11 +753,20 @@ impl App {
     }
 
     pub async fn terminal_text(&self) -> String {
-        self.script("return window.GryphusJs.debugTerminalText();", vec![])
-            .await
-            .as_str()
-            .unwrap_or_default()
-            .to_owned()
+        self.terminal_text_of("agent").await
+    }
+
+    /// Texto visible de la xterm `name`: `agent` (vista Agente) o `shell` (vista
+    /// Terminal).
+    pub async fn terminal_text_of(&self, name: &str) -> String {
+        self.script(
+            "return window.GryphusJs.debugTerminalText(arguments[0]);",
+            vec![json!(name)],
+        )
+        .await
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
     }
 
     pub async fn wait_terminal(&self, needle: &str) {
@@ -758,6 +774,26 @@ impl App {
             self.terminal_text().await.contains(needle)
         })
         .await;
+    }
+
+    /// Espera `needle` en la consola de la vista Terminal.
+    pub async fn wait_shell(&self, needle: &str) {
+        wait_for(&format!("{needle:?} en la consola"), || async {
+            self.terminal_text_of("shell").await.contains(needle)
+        })
+        .await;
+    }
+
+    /// Valor actual de un `<input>` o `<textarea>`.
+    pub async fn value(&self, css: &str) -> String {
+        self.script(
+            "return document.querySelector(arguments[0])?.value ?? '';",
+            vec![json!(css)],
+        )
+        .await
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
     }
 
     /// Las confirmaciones (modal de la UI) se aceptan automáticamente y se registran.
@@ -833,6 +869,20 @@ impl App {
             .unwrap();
         self.click("#open-path").await;
         self.wait_css(".shell").await;
+    }
+
+    /// Crea la feature `name` (worktree nuevo `feat/<name>`) y trabaja en su
+    /// worktree: crearla no lo activa (lanzar un agente sí).
+    pub async fn new_feature(&self, name: &str) {
+        self.click("#new-feature").await;
+        self.type_into("#feature-name", name).await;
+        self.click("#create-feature").await;
+        let feature = format!(r#".feature[data-feature="{name}"]"#);
+        self.wait_css(&feature).await;
+        self.click(&format!("{feature} .worktree")).await;
+        self.wait_css(&format!("{feature} .worktree.active")).await;
+        self.wait_text(".pane-right .pane-header", &format!("feat/{name}"))
+            .await;
     }
 
     pub async fn screenshot(&self, name: &str) {

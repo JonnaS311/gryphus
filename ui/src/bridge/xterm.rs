@@ -13,6 +13,7 @@ extern "C" {
         on_resize: &JsValue,
         on_paste_non_text: &JsValue,
         on_open_link: &JsValue,
+        name: &str,
     ) -> JsTerminal;
 
     #[wasm_bindgen(method)]
@@ -40,6 +41,23 @@ impl TerminalChannel {
     }
 }
 
+/// Qué terminal es: la de los agentes o la de las consolas del sistema. Las e2e
+/// leen el texto de cada una por este nombre (`GryphusJs.debugTerminalText`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalKind {
+    Agent,
+    Shell,
+}
+
+impl TerminalKind {
+    fn name(self) -> &'static str {
+        match self {
+            TerminalKind::Agent => "agent",
+            TerminalKind::Shell => "shell",
+        }
+    }
+}
+
 pub struct Terminal {
     js: JsTerminal,
     _on_data: Closure<dyn FnMut(String)>,
@@ -52,6 +70,7 @@ impl Terminal {
     /// Carga el pegamento JS si hace falta y crea la terminal. `on_open_link` recibe
     /// los enlaces web en los que se hace clic (ui/js/src/links.js).
     pub async fn create(
+        kind: TerminalKind,
         el: &impl AsRef<JsValue>,
         on_data: impl FnMut(String) + 'static,
         on_resize: impl FnMut(u16, u16) + 'static,
@@ -60,6 +79,7 @@ impl Terminal {
     ) -> Result<Self, String> {
         super::glue::ensure_loaded().await?;
         Ok(Self::new(
+            kind,
             el,
             on_data,
             on_resize,
@@ -69,6 +89,7 @@ impl Terminal {
     }
 
     fn new(
+        kind: TerminalKind,
         el: &impl AsRef<JsValue>,
         on_data: impl FnMut(String) + 'static,
         on_resize: impl FnMut(u16, u16) + 'static,
@@ -85,6 +106,7 @@ impl Terminal {
             on_resize.as_ref(),
             on_paste.as_ref(),
             on_open_link.as_ref(),
+            kind.name(),
         );
         Self {
             js,

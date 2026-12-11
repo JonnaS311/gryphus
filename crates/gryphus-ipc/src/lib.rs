@@ -70,6 +70,38 @@ pub mod cmd {
     pub const GIT_STATUS: &str = "git_status";
     pub const GIT_DIFF: &str = "git_diff";
     pub const GIT_OVERVIEW: &str = "git_overview";
+    /// Commit en la branch de un worktree. Req: [`super::CommitReq`]; devuelve
+    /// [`super::CommitDto`].
+    pub const GIT_COMMIT: &str = "git_commit";
+    /// Sube (o publica) la branch de un worktree. Req: [`super::WorktreeReq`];
+    /// devuelve [`super::PushDto`].
+    pub const GIT_PUSH: &str = "git_push";
+    /// Estado de publicación de la branch de un worktree. Req:
+    /// [`super::BranchStatusReq`]; devuelve [`super::BranchStatusDto`].
+    pub const BRANCH_STATUS: &str = "branch_status";
+    /// Pull request de la branch de un worktree. Req: [`super::WorktreeReq`];
+    /// devuelve `Option<`[`super::PullRequestDto`]`>`. `UNAVAILABLE` sin `gh`.
+    pub const PULL_REQUEST: &str = "pull_request";
+    /// Publica la branch si hace falta y crea la pull request. Req:
+    /// [`super::CreatePullRequestReq`]; devuelve [`super::PullRequestDto`].
+    pub const CREATE_PULL_REQUEST: &str = "create_pull_request";
+    /// Terminales instaladas en el sistema. Devuelve `Vec<`[`super::ShellDto`]`>`.
+    pub const LIST_SHELLS: &str = "list_shells";
+    /// Abre una terminal en un worktree. Req: [`super::OpenTerminalReq`]; devuelve
+    /// [`super::TerminalDto`].
+    pub const OPEN_TERMINAL: &str = "open_terminal";
+    /// Devuelve `Vec<`[`super::TerminalDto`]`>`.
+    pub const LIST_TERMINALS: &str = "list_terminals";
+    /// Req: [`super::TerminalInputReq`].
+    pub const TERMINAL_INPUT: &str = "terminal_input";
+    /// Req: [`super::TerminalResizeReq`].
+    pub const TERMINAL_RESIZE: &str = "terminal_resize";
+    /// Conecta la vista Terminal a la salida (mismo formato que
+    /// [`ATTACH_AGENT`], ver [`super::stream`]). Req: [`super::TerminalReq`].
+    pub const ATTACH_TERMINAL: &str = "attach_terminal";
+    pub const DETACH_TERMINAL: &str = "detach_terminal";
+    /// Termina el proceso (si sigue vivo) y quita la terminal. Req: [`super::TerminalReq`].
+    pub const CLOSE_TERMINAL: &str = "close_terminal";
     /// La UI lo llama al montarse; devuelve ms desde el arranque del proceso.
     pub const UI_READY: &str = "ui_ready";
     /// Con la guarda activa, cerrar la ventana no la cierra: emite
@@ -103,6 +135,8 @@ pub mod event {
     pub const GIT_CHANGED: &str = "git:changed";
     /// Payload: `()`
     pub const WORKTREES_CHANGED: &str = "worktrees:changed";
+    /// Se abrió, terminó o cerró una terminal. Payload: `()`
+    pub const TERMINALS_CHANGED: &str = "terminals:changed";
     /// Se pidió cerrar la ventana con la guarda activa. Payload: `()`
     pub const CLOSE_REQUESTED: &str = "window:close-requested";
     /// Se descargó una versión nueva (a todas las ventanas). Payload: [`super::UpdateDto`]
@@ -449,6 +483,139 @@ pub struct GitOverviewDto {
     pub branches: Vec<BranchDto>,
 }
 
+// ── Publicar: commit, push, pull request ─────────────────────────────────────
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitReq {
+    pub worktree: u64,
+    pub message: String,
+    /// `None`: todos los cambios. `Some`: solo esas rutas (relativas al worktree).
+    pub paths: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitDto {
+    /// Oid abreviado.
+    pub oid: String,
+    pub subject: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushDto {
+    pub remote: String,
+    pub branch: String,
+    /// La branch no estaba publicada: se publicó y se fijó su upstream.
+    pub set_upstream: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchStatusReq {
+    pub worktree: u64,
+    /// `None`: la branch por defecto del repo.
+    pub base: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchStatusDto {
+    /// `None` con HEAD desacoplado.
+    pub branch: Option<String>,
+    pub upstream: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
+    pub base: Option<String>,
+    /// Commits de la branch que no están en la base, los más recientes primero.
+    pub commits: Vec<CommitDto>,
+    pub has_remote: bool,
+    /// Página web para abrir la pull request sin `gh`.
+    pub compare_url: Option<String>,
+    /// Título y descripción sugeridos para la pull request (de los commits).
+    pub suggested_title: String,
+    pub suggested_body: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PullRequestStateDto {
+    Open,
+    Draft,
+    Merged,
+    Closed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullRequestDto {
+    pub number: u64,
+    pub url: String,
+    pub title: String,
+    pub state: PullRequestStateDto,
+    pub base: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreatePullRequestReq {
+    pub worktree: u64,
+    /// Vacío: el asunto del commit (si hay uno) o el nombre de la branch.
+    pub title: String,
+    /// Vacío: la lista de commits (si hay varios).
+    pub body: String,
+    /// `None`: la branch por defecto del repo.
+    pub base: Option<String>,
+    pub draft: bool,
+}
+
+// ── Terminales ───────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShellDto {
+    /// Estable: `zsh`, `pwsh`, `wsl:Ubuntu`…
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalReq {
+    pub terminal: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenTerminalReq {
+    pub worktree: u64,
+    /// Id de [`ShellDto`]; `None`: la predeterminada.
+    pub shell: Option<String>,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalInputReq {
+    pub terminal: u64,
+    pub data: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalResizeReq {
+    pub terminal: u64,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "lowercase")]
+pub enum TerminalStatusDto {
+    Running,
+    Exited { code: Option<i32> },
+    Failed { reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalDto {
+    pub id: u64,
+    pub worktree: u64,
+    pub name: String,
+    pub status: TerminalStatusDto,
+}
+
 // ── Actualizaciones ──────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -509,6 +676,18 @@ mod tests {
             serde_json::to_string(&content).unwrap(),
             r#"{"kind":"too_large","size":2,"limit":1}"#
         );
+        assert_eq!(
+            serde_json::to_string(&TerminalStatusDto::Exited { code: Some(0) }).unwrap(),
+            r#"{"state":"exited","code":0}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&TerminalStatusDto::Running).unwrap(),
+            r#"{"state":"running"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&PullRequestStateDto::Merged).unwrap(),
+            r#""merged""#
+        );
     }
 
     #[test]
@@ -547,6 +726,19 @@ mod tests {
             cmd::GIT_STATUS,
             cmd::GIT_DIFF,
             cmd::GIT_OVERVIEW,
+            cmd::GIT_COMMIT,
+            cmd::GIT_PUSH,
+            cmd::BRANCH_STATUS,
+            cmd::PULL_REQUEST,
+            cmd::CREATE_PULL_REQUEST,
+            cmd::LIST_SHELLS,
+            cmd::OPEN_TERMINAL,
+            cmd::LIST_TERMINALS,
+            cmd::TERMINAL_INPUT,
+            cmd::TERMINAL_RESIZE,
+            cmd::ATTACH_TERMINAL,
+            cmd::DETACH_TERMINAL,
+            cmd::CLOSE_TERMINAL,
             cmd::UI_READY,
             cmd::SET_CLOSE_GUARD,
             cmd::CONFIRM_CLOSE,

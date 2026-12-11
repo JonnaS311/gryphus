@@ -5,7 +5,7 @@ use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use crate::bridge::xterm::Terminal;
+use crate::bridge::xterm::{Terminal, TerminalKind};
 use crate::ipc;
 use crate::logic;
 use crate::panels::AgentIcon;
@@ -29,6 +29,7 @@ pub fn AgentTerminal() -> impl IntoView {
         creating.set_value(true);
         spawn_local(async move {
             let created = Terminal::create(
+                TerminalKind::Agent,
                 &div,
                 move |data: String| {
                     if let Some(agent) = store.selected_agent.get_untracked() {

@@ -14,10 +14,12 @@
 
 mod linux;
 mod macos;
+pub mod shells;
 mod windows;
 
 pub use linux::Linux;
 pub use macos::{MacOs, MacQos, QosClass};
+pub use shells::{Shell, ShellProbe, SystemProbe};
 pub use windows::Windows;
 
 use std::ffi::OsString;
@@ -81,6 +83,9 @@ pub trait Platform: Send + Sync + std::fmt::Debug {
 
     /// Cómo se ajustan los hilos de los adaptadores (PTY, watcher).
     fn thread_tuning(&self) -> Arc<dyn ThreadTuning>;
+
+    /// Terminales instaladas que se pueden abrir (la predeterminada marcada).
+    fn shells(&self, probe: &dyn ShellProbe) -> Vec<Shell>;
 }
 
 /// Estrategia de un SO concreto (también para probar la de otro SO).
@@ -152,6 +157,38 @@ mod tests {
             threads.tune_current_thread(ThreadRole::Interactive);
             assert_eq!(format!("{threads:?}"), "DefaultThreads", "{os:?}");
         }
+    }
+
+    /// La misma máquina, vista por cada estrategia: solo Windows busca `.exe` y
+    /// solo macOS abre shells de login.
+    #[test]
+    fn each_os_detects_its_own_kind_of_shells() {
+        #[derive(Default)]
+        struct Probe;
+        impl ShellProbe for Probe {
+            fn env(&self, key: &str) -> Option<String> {
+                (key == "SHELL").then(|| "/bin/zsh".to_owned())
+            }
+            fn is_file(&self, path: &str) -> bool {
+                path == "/bin/zsh" || path == r"C:\Windows\System32\cmd.exe"
+            }
+            fn read_to_string(&self, _: &str) -> Option<String> {
+                None
+            }
+            fn wsl_distros(&self) -> Vec<String> {
+                Vec::new()
+            }
+        }
+        let args = |os| {
+            for_os(os)
+                .shells(&Probe)
+                .into_iter()
+                .map(|s| (s.id, s.args))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(args(Os::MacOs), [("zsh".to_owned(), vec!["-l".to_owned()])]);
+        assert_eq!(args(Os::Linux), [("zsh".to_owned(), Vec::new())]);
+        assert_eq!(args(Os::Windows), [("cmd".to_owned(), Vec::new())]);
     }
 
     #[test]

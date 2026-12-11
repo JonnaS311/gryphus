@@ -2,7 +2,9 @@
 
 use std::path::PathBuf;
 
-use gryphus_core::ports::{Branch, DiffLine, FileDiff, FileState, FileStatus, Hunk, WorktreeInfo};
+use gryphus_core::ports::{
+    Branch, CommitSummary, DiffLine, FileDiff, FileState, FileStatus, Hunk, WorktreeInfo,
+};
 use gryphus_core::{BranchName, RelPath};
 
 /// Campos separados por NUL (sin el vacío final).
@@ -15,6 +17,41 @@ pub(crate) fn nul_fields(bytes: &[u8]) -> Vec<String> {
         fields.pop();
     }
     fields
+}
+
+/// Rutas separadas (y terminadas) por NUL, para `--pathspec-file-nul`.
+pub(crate) fn nul_join<'a>(paths: impl IntoIterator<Item = &'a str>) -> Vec<u8> {
+    let mut out = Vec::new();
+    for p in paths {
+        out.extend_from_slice(p.as_bytes());
+        out.push(0);
+    }
+    out
+}
+
+/// `git log --format=%h%x00%s`: una línea por commit.
+pub(crate) fn commit_summaries(text: &str) -> Vec<CommitSummary> {
+    text.lines()
+        .filter_map(|line| {
+            let (oid, subject) = line.split_once('\0')?;
+            let oid = oid.trim();
+            (!oid.is_empty()).then(|| CommitSummary {
+                oid: oid.to_owned(),
+                subject: subject.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// Remoto para publicar una branch sin upstream: `origin` o, si es el único, ese.
+pub(crate) fn choose_remote(remotes: &[String]) -> Option<String> {
+    if remotes.iter().any(|r| r == "origin") {
+        return Some("origin".to_owned());
+    }
+    match remotes {
+        [only] => Some(only.clone()),
+        _ => None,
+    }
 }
 
 /// `git worktree list --porcelain -z`: registros separados por un campo vacío.
@@ -356,6 +393,47 @@ mod tests {
 
     fn rel(s: &str) -> RelPath {
         RelPath::parse(s).unwrap()
+    }
+
+    #[test]
+    fn commit_summaries_split_oid_and_subject() {
+        let text = "a1b2c3d\0feat: login con OAuth\n0f0f0f0\0fix: espacios  y\ttabs\n\nbasura sin separador\n";
+        let commits = commit_summaries(text);
+        assert_eq!(
+            commits,
+            [
+                CommitSummary {
+                    oid: "a1b2c3d".into(),
+                    subject: "feat: login con OAuth".into()
+                },
+                CommitSummary {
+                    oid: "0f0f0f0".into(),
+                    subject: "fix: espacios  y\ttabs".into()
+                },
+            ]
+        );
+        assert!(commit_summaries("").is_empty());
+    }
+
+    #[test]
+    fn nul_join_terminates_every_path() {
+        assert_eq!(
+            nul_join(["a b.txt", "dir/ñ.rs"]),
+            b"a b.txt\0dir/\xc3\xb1.rs\0"
+        );
+        assert!(nul_join([]).is_empty());
+    }
+
+    #[test]
+    fn origin_wins_and_a_single_remote_is_used() {
+        let names = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            choose_remote(&names(&["upstream", "origin"])).as_deref(),
+            Some("origin")
+        );
+        assert_eq!(choose_remote(&names(&["fork"])).as_deref(), Some("fork"));
+        assert_eq!(choose_remote(&names(&["a", "b"])), None);
+        assert_eq!(choose_remote(&[]), None);
     }
 
     #[test]

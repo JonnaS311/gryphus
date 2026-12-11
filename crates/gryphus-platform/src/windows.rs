@@ -31,4 +31,8 @@ impl Platform for Windows {
     fn thread_tuning(&self) -> Arc<dyn ThreadTuning> {
         Arc::new(DefaultThreads)
     }
+
+    fn shells(&self, probe: &dyn crate::ShellProbe) -> Vec<crate::Shell> {
+        crate::shells::windows_shells(probe)
+    }
 }

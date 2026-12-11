@@ -1,5 +1,5 @@
-//! Vista central: Agente / Editor / Diff repartidas en columnas (`CenterLayout`).
-//! Las tres permanecen montadas (no se pierden la terminal ni el editor): cada una
+//! Vista central: Agente / Editor / Diff / Terminal repartidas en columnas
+//! (`CenterLayout`). Todas permanecen montadas (no se pierden la terminal ni el editor): cada una
 //! se coloca en la columna de su grid y se oculta con CSS si no es la activa.
 //!
 //! Arrastrar una pestaña muestra zonas de soltar sobre cada columna: los bordes
@@ -10,6 +10,7 @@ use leptos::prelude::*;
 
 use super::diff::DiffView;
 use super::editor::CodeEditor;
+use super::shell::TerminalView;
 use super::terminal::AgentTerminal;
 use crate::layout::{CenterView, DropTarget};
 use crate::store::{FileDrop, Store};
@@ -103,6 +104,7 @@ pub fn MainView() -> impl IntoView {
                     CenterView::Agent => view! { <AgentTerminal/> }.into_any(),
                     CenterView::Editor => view! { <CodeEditor/> }.into_any(),
                     CenterView::Diff => view! { <DiffView/> }.into_any(),
+                    CenterView::Terminal => view! { <TerminalView/> }.into_any(),
                 }}
             </div>
         }
@@ -171,6 +173,7 @@ pub fn MainView() -> impl IntoView {
             {cell(CenterView::Agent)}
             {cell(CenterView::Editor)}
             {cell(CenterView::Diff)}
+            {cell(CenterView::Terminal)}
             {move || {
                 dragging
                     .get()

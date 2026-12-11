@@ -253,3 +253,103 @@ pub async fn install_update(force: bool) -> IpcResult<()> {
 pub async fn ui_ready() -> IpcResult<u64> {
     call(cmd::UI_READY).await
 }
+
+// ── Publicar: commit, push, pull request ─────────────────────────────────────
+
+/// `paths = None`: todos los cambios del worktree.
+pub async fn git_commit(
+    worktree: u64,
+    message: String,
+    paths: Option<Vec<String>>,
+) -> IpcResult<CommitDto> {
+    invoke(
+        cmd::GIT_COMMIT,
+        Some(&CommitReq {
+            worktree,
+            message,
+            paths,
+        }),
+    )
+    .await
+}
+
+pub async fn git_push(worktree: u64) -> IpcResult<PushDto> {
+    invoke(cmd::GIT_PUSH, Some(&WorktreeReq { worktree })).await
+}
+
+pub async fn branch_status(worktree: u64, base: Option<String>) -> IpcResult<BranchStatusDto> {
+    invoke(
+        cmd::BRANCH_STATUS,
+        Some(&BranchStatusReq { worktree, base }),
+    )
+    .await
+}
+
+pub async fn pull_request(worktree: u64) -> IpcResult<Option<PullRequestDto>> {
+    invoke(cmd::PULL_REQUEST, Some(&WorktreeReq { worktree })).await
+}
+
+pub async fn create_pull_request(req: CreatePullRequestReq) -> IpcResult<PullRequestDto> {
+    invoke(cmd::CREATE_PULL_REQUEST, Some(&req)).await
+}
+
+// ── Terminales ───────────────────────────────────────────────────────────────
+
+pub async fn list_shells() -> IpcResult<Vec<ShellDto>> {
+    call(cmd::LIST_SHELLS).await
+}
+
+/// `shell = None`: la predeterminada del sistema.
+pub async fn open_terminal(
+    worktree: u64,
+    shell: Option<String>,
+    cols: u16,
+    rows: u16,
+) -> IpcResult<TerminalDto> {
+    invoke(
+        cmd::OPEN_TERMINAL,
+        Some(&OpenTerminalReq {
+            worktree,
+            shell,
+            cols,
+            rows,
+        }),
+    )
+    .await
+}
+
+pub async fn list_terminals() -> IpcResult<Vec<TerminalDto>> {
+    call(cmd::LIST_TERMINALS).await
+}
+
+pub async fn terminal_input(terminal: u64, data: String) -> IpcResult<()> {
+    invoke(
+        cmd::TERMINAL_INPUT,
+        Some(&TerminalInputReq { terminal, data }),
+    )
+    .await
+}
+
+pub async fn terminal_resize(terminal: u64, cols: u16, rows: u16) -> IpcResult<()> {
+    invoke(
+        cmd::TERMINAL_RESIZE,
+        Some(&TerminalResizeReq {
+            terminal,
+            cols,
+            rows,
+        }),
+    )
+    .await
+}
+
+pub async fn attach_terminal(terminal: u64, channel: &TerminalChannel) -> IpcResult<()> {
+    invoke_with_channel(cmd::ATTACH_TERMINAL, &TerminalReq { terminal }, channel).await
+}
+
+pub async fn detach_terminal() -> IpcResult<()> {
+    call(cmd::DETACH_TERMINAL).await
+}
+
+pub async fn close_terminal(terminal: u64) -> IpcResult<()> {
+    invoke(cmd::CLOSE_TERMINAL, Some(&TerminalReq { terminal })).await
+}

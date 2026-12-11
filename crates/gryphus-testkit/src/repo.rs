@@ -114,6 +114,41 @@ impl TempRepo {
         self.git(&self.root, &["branch", name]);
     }
 
+    /// Crea un repo vacío (`--bare`) junto al de pruebas, lo añade como `origin` y
+    /// devuelve su URL (la ruta).
+    pub fn add_remote(&self) -> String {
+        let bare = self.base.join("remote.git");
+        let url = bare.to_string_lossy().into_owned();
+        self.git(&self.base, &["init", "-q", "--bare", "-b", "main", &url]);
+        self.git(&self.root, &["remote", "add", "origin", &url]);
+        url
+    }
+
+    /// Publica `main` en `origin` y registra `origin/HEAD` → `main`, como `git clone`.
+    pub fn set_remote_head(&self) {
+        self.git(&self.root, &["push", "-q", "origin", "main"]);
+        self.git(&self.root, &["remote", "set-head", "origin", "main"]);
+    }
+
+    /// Otra persona publica un commit en `origin/<branch>` desde su propio clon.
+    pub fn push_from_elsewhere(&self, branch: &str) {
+        let url = self.base.join("remote.git").to_string_lossy().into_owned();
+        let other = self.base.join("otro-clon");
+        let other_str = other.to_string_lossy().into_owned();
+        if !other.exists() {
+            self.git(&self.base, &["clone", "-q", &url, &other_str]);
+        }
+        self.git(&other, &["fetch", "-q", "origin"]);
+        self.git(
+            &other,
+            &["checkout", "-q", "-B", branch, &format!("origin/{branch}")],
+        );
+        let n = fs::read_dir(&other).map(|d| d.count()).unwrap_or(0);
+        self.write_file(&other, &format!("de-otra-persona-{n}.txt"), "x\n");
+        self.commit_all(&other, "commit de otra persona");
+        self.git(&other, &["push", "-q", "origin", branch]);
+    }
+
     /// Crea un worktree en una branch nueva y devuelve su ruta.
     pub fn add_worktree(&self, name: &str, branch: &str) -> PathBuf {
         let path = self.worktree_path(name);

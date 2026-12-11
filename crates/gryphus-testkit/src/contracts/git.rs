@@ -11,8 +11,10 @@
 
 use std::path::{Path, PathBuf};
 
-use gryphus_core::ports::{DiffBase, DiffLine, FileState, GitPort, NewWorktree, PortErrorKind};
-use gryphus_core::BranchName;
+use gryphus_core::ports::{
+    CommitRequest, DiffBase, DiffLine, FileState, GitPort, NewWorktree, PortErrorKind,
+};
+use gryphus_core::{BranchName, RelPath};
 
 use super::{assert_kind, same_path};
 
@@ -30,6 +32,12 @@ pub trait GitHarness {
     fn create_branch(&self, name: &str);
     /// Borra el directorio de un worktree a mano, sin pasar por git.
     fn delete_worktree_dir(&self, worktree: &Path);
+    /// Añade un remoto `origin` vacío y devuelve su URL.
+    fn add_remote(&self) -> String;
+    /// Publica `main` en `origin` y registra `origin/HEAD` → `main` (como un clon).
+    fn set_remote_head(&self);
+    /// Otra persona publica un commit nuevo en `origin/<branch>`.
+    fn push_from_elsewhere(&self, branch: &str);
 }
 
 fn branch(name: &str) -> BranchName {
@@ -271,5 +279,186 @@ pub fn unknown_worktree_is_not_found<H: GitHarness>(h: &H) {
     assert_kind(
         h.port().status(&h.new_worktree_path("nada")),
         PortErrorKind::NotFound,
+    );
+}
+
+fn message(text: &str) -> CommitRequest {
+    CommitRequest {
+        message: text.to_owned(),
+        paths: None,
+    }
+}
+
+fn status_paths<H: GitHarness>(h: &H, worktree: &Path) -> Vec<String> {
+    h.port()
+        .status(worktree)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.path.as_str().to_owned())
+        .collect()
+}
+
+/// Commit de todo: nuevos, modificados y borrados, como `git add -A`.
+pub fn commit_includes_new_modified_and_deleted_files<H: GitHarness>(h: &H) {
+    let wt = add_feature_worktree(h, "todo");
+    h.write_file(&wt, "viejo.txt", "v\n");
+    h.commit_all(&wt, "viejo");
+    h.write_file(&wt, "README.md", "cambiado\n");
+    h.write_file(&wt, "nuevo.txt", "n\n");
+    h.delete_file(&wt, "viejo.txt");
+
+    let made = h
+        .port()
+        .commit(&wt, &message("feat: todo junto\n\ncuerpo"))
+        .unwrap();
+    assert_eq!(made.subject, "feat: todo junto");
+    assert!(!made.oid.is_empty());
+    assert_eq!(h.port().status(&wt).unwrap(), []);
+    let log = h.port().log_since(&wt, &branch("main"), 10).unwrap();
+    assert_eq!(log.first(), Some(&made), "el último commit va primero");
+}
+
+/// Con rutas, solo esas entran en el commit; el resto sigue pendiente.
+pub fn commit_of_selected_paths_leaves_the_rest_pending<H: GitHarness>(h: &H) {
+    let wt = add_feature_worktree(h, "parcial");
+    h.write_file(&wt, "borrar.txt", "b\n");
+    h.commit_all(&wt, "base");
+    h.write_file(&wt, "README.md", "cambiado\n");
+    h.write_file(&wt, "con espacio [1].txt", "n\n");
+    h.write_file(&wt, "otro.txt", "o\n");
+    h.delete_file(&wt, "borrar.txt");
+
+    let paths = ["con espacio [1].txt", "borrar.txt"]
+        .iter()
+        .map(|p| RelPath::parse(p).unwrap())
+        .collect();
+    h.port()
+        .commit(
+            &wt,
+            &CommitRequest {
+                message: "solo dos".into(),
+                paths: Some(paths),
+            },
+        )
+        .unwrap();
+    assert_eq!(status_paths(h, &wt), ["README.md", "otro.txt"]);
+}
+
+pub fn commit_needs_a_message_and_something_to_commit<H: GitHarness>(h: &H) {
+    let root = h.root();
+    h.write_file(&root, "a.txt", "a\n");
+    assert_kind(
+        h.port().commit(&root, &message("   ")),
+        PortErrorKind::InvalidInput,
+    );
+    assert_kind(
+        h.port().commit(
+            &root,
+            &CommitRequest {
+                message: "nada".into(),
+                paths: Some(Vec::new()),
+            },
+        ),
+        PortErrorKind::InvalidInput,
+    );
+    h.port().commit(&root, &message("a")).unwrap();
+    assert_kind(
+        h.port().commit(&root, &message("otra vez")),
+        PortErrorKind::Conflict,
+    );
+}
+
+pub fn log_since_lists_branch_commits_newest_first<H: GitHarness>(h: &H) {
+    let wt = add_feature_worktree(h, "log");
+    assert_eq!(h.port().log_since(&wt, &branch("main"), 10).unwrap(), []);
+    for (i, subject) in ["uno", "dos", "tres"].iter().enumerate() {
+        h.write_file(&wt, &format!("{i}.txt"), "x\n");
+        h.port().commit(&wt, &message(subject)).unwrap();
+    }
+    let subjects: Vec<String> = h
+        .port()
+        .log_since(&wt, &branch("main"), 10)
+        .unwrap()
+        .into_iter()
+        .map(|c| c.subject)
+        .collect();
+    assert_eq!(subjects, ["tres", "dos", "uno"]);
+    assert_eq!(
+        h.port().log_since(&wt, &branch("main"), 2).unwrap().len(),
+        2
+    );
+    assert_kind(
+        h.port().log_since(&wt, &branch("no-existe"), 10),
+        PortErrorKind::NotFound,
+    );
+}
+
+pub fn push_without_remote_is_not_found<H: GitHarness>(h: &H) {
+    let wt = add_feature_worktree(h, "sin-remoto");
+    assert_eq!(h.port().remote_url(&wt).unwrap(), None);
+    assert_kind(h.port().push(&wt), PortErrorKind::NotFound);
+}
+
+/// El primer push publica la branch y fija su upstream; los siguientes la actualizan.
+pub fn push_publishes_and_tracks_the_branch<H: GitHarness>(h: &H) {
+    let url = h.add_remote();
+    let wt = add_feature_worktree(h, "publicar");
+    assert_eq!(
+        h.port().remote_url(&wt).unwrap().as_deref(),
+        Some(url.as_str())
+    );
+    h.write_file(&wt, "a.txt", "a\n");
+    h.port().commit(&wt, &message("a")).unwrap();
+
+    let first = h.port().push(&wt).unwrap();
+    assert_eq!(first.remote, "origin");
+    assert_eq!(first.branch, branch("feat/publicar"));
+    assert!(first.set_upstream);
+    let tracked = |h: &H| {
+        h.port()
+            .list_branches(&h.root())
+            .unwrap()
+            .into_iter()
+            .find(|b| !b.is_remote && b.name == branch("feat/publicar"))
+            .expect("branch local")
+    };
+    let local = tracked(h);
+    assert_eq!(local.upstream.as_deref(), Some("origin/feat/publicar"));
+    assert_eq!((local.ahead, local.behind), (0, 0));
+    assert!(h
+        .port()
+        .list_branches(&h.root())
+        .unwrap()
+        .iter()
+        .any(|b| b.is_remote && b.name == branch("origin/feat/publicar")));
+
+    h.write_file(&wt, "b.txt", "b\n");
+    h.port().commit(&wt, &message("b")).unwrap();
+    assert_eq!(tracked(h).ahead, 1);
+    let second = h.port().push(&wt).unwrap();
+    assert!(!second.set_upstream);
+    assert_eq!(tracked(h).ahead, 0);
+}
+
+pub fn push_is_rejected_when_the_remote_moved<H: GitHarness>(h: &H) {
+    h.add_remote();
+    let wt = add_feature_worktree(h, "rechazo");
+    h.write_file(&wt, "a.txt", "a\n");
+    h.port().commit(&wt, &message("a")).unwrap();
+    h.port().push(&wt).unwrap();
+    h.push_from_elsewhere("feat/rechazo");
+    h.write_file(&wt, "b.txt", "b\n");
+    h.port().commit(&wt, &message("b")).unwrap();
+    assert_kind(h.port().push(&wt), PortErrorKind::Conflict);
+}
+
+pub fn default_branch_comes_from_the_remote_head<H: GitHarness>(h: &H) {
+    assert_eq!(h.port().default_branch(&h.root()).unwrap(), None);
+    h.add_remote();
+    assert_eq!(h.port().default_branch(&h.root()).unwrap(), None);
+    h.set_remote_head();
+    assert_eq!(
+        h.port().default_branch(&h.root()).unwrap(),
+        Some(branch("main"))
     );
 }

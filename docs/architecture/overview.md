@@ -23,7 +23,9 @@ gryphus/
 │  ├─ gryphus-agents/         # adaptador AgentRuntimePort (portable-pty + supervisor)
 │  ├─ gryphus-fs/             # adaptador FsPort (árbol perezoso, lectura/escritura, notify)
 │  ├─ gryphus-store/          # adaptador StorePort (estado del proyecto + config global)
-│  ├─ gryphus-platform/       # estrategias por SO (macOS, Windows, Linux) que inyecta src-tauri
+│  ├─ gryphus-github/         # adaptador HostingPort (pull requests vía la CLI `gh`)
+│  ├─ gryphus-platform/       # estrategias por SO (macOS, Windows, Linux) que inyecta src-tauri,
+│  │                          #   detección de las consolas instaladas
 │  ├─ gryphus-ipc/            # DTOs compartidos backend ⇄ UI (solo serde; compila a WASM)
 │  └─ gryphus-testkit/        # fakes de todos los puertos + fixtures (repos git temporales)
 ├─ tools/
@@ -43,13 +45,13 @@ gryphus/
 | Adaptador IPC | `src-tauri` | Traducir comandos Tauri ⇄ casos de uso y dominio ⇄ DTO; mapear ventana → proyecto; reenviar eventos | Reglas de negocio |
 | Aplicación | `gryphus-app` | Casos de uso (`create_feature`, `spawn_agent`, …), orquestar puertos, publicar eventos | Hablar con Tauri o con el SO directamente |
 | Dominio | `gryphus-core` | Entidades, invariantes, errores, **definición de puertos** | Cualquier IO |
-| Infraestructura | `gryphus-git`, `gryphus-agents`, `gryphus-fs`, `gryphus-store` | Implementar un puerto cada uno | Conocer a otros adaptadores |
-| Plataforma | `gryphus-platform` | Decidir los ajustes de rendimiento de cada SO ([platform.md](platform.md)) | Que los adaptadores sepan en qué SO corren |
+| Infraestructura | `gryphus-git`, `gryphus-agents`, `gryphus-fs`, `gryphus-store`, `gryphus-github` | Implementar un puerto cada uno (`gryphus-agents` también sirve las consolas de la vista Terminal: otra instancia de `PtyRuntime`) | Conocer a otros adaptadores |
+| Plataforma | `gryphus-platform` | Decidir los ajustes de rendimiento de cada SO y qué consolas hay instaladas ([platform.md](platform.md)) | Que los adaptadores sepan en qué SO corren |
 
 ## Regla de dependencias
 
 ```
-ui ──IPC──▶ src-tauri ──▶ gryphus-app ──▶ gryphus-core ◀── adaptadores (git, agents, fs, store)
+ui ──IPC──▶ src-tauri ──▶ gryphus-app ──▶ gryphus-core ◀── adaptadores (git, agents, fs, store, github)
  │               │   └──────────────── construye e inyecta los adaptadores ───────────────┘
  └──▶ gryphus-ipc ◀┘   (tipos compartidos)
 ```

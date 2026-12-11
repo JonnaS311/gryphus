@@ -47,6 +47,15 @@ impl GitHarness for Harness {
     fn delete_worktree_dir(&self, worktree: &Path) {
         std::fs::remove_dir_all(worktree).unwrap();
     }
+    fn add_remote(&self) -> String {
+        self.repo.add_remote()
+    }
+    fn set_remote_head(&self) {
+        self.repo.set_remote_head();
+    }
+    fn push_from_elsewhere(&self, branch: &str) {
+        self.repo.push_from_elsewhere(branch);
+    }
 }
 
 gryphus_testkit::git_contract!(Harness::new);

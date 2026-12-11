@@ -115,7 +115,7 @@ pub fn Explorer() -> impl IntoView {
             d.as_ref().map(|d| {
                 let name = d.path.rsplit('/').next().unwrap_or(&d.path).to_owned();
                 let hint = match store.drop_target.get() {
-                    Some(FileDrop::Terminal) => "escribir la ruta en la terminal",
+                    Some(FileDrop::Terminal | FileDrop::Shell) => "escribir la ruta en la terminal",
                     Some(FileDrop::Editor) => "abrir en el editor",
                     Some(FileDrop::Explorer { .. }) => "mover aquí",
                     None => "",

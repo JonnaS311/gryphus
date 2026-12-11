@@ -25,7 +25,7 @@ pub use config::{Config, ProviderConfig};
 pub use error::{DomainError, DomainResult};
 pub use events::{DomainEvent, EventSink};
 pub use feature::Feature;
-pub use ids::{AgentId, FeatureId, ProjectId, WorktreeId};
+pub use ids::{AgentId, FeatureId, ProjectId, TerminalId, WorktreeId};
 pub use names::{AgentName, BranchName, FeatureName, NameError};
 pub use path::{PathError, RelPath};
 pub use project::Project;

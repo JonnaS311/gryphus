@@ -55,6 +55,7 @@ impl EventSink for TauriEvents {
                 },
             ),
             DomainEvent::WorktreesChanged => app.emit_to(target, event::WORKTREES_CHANGED, ()),
+            DomainEvent::TerminalsChanged => app.emit_to(target, event::TERMINALS_CHANGED, ()),
         };
     }
 }

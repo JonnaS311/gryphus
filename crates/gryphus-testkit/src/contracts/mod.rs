@@ -85,6 +85,14 @@ macro_rules! git_contract {
             manually_deleted_worktree_is_not_listed,
             prune_frees_the_branch_of_a_manually_deleted_worktree,
             unknown_worktree_is_not_found,
+            commit_includes_new_modified_and_deleted_files,
+            commit_of_selected_paths_leaves_the_rest_pending,
+            commit_needs_a_message_and_something_to_commit,
+            log_since_lists_branch_commits_newest_first,
+            push_without_remote_is_not_found,
+            push_publishes_and_tracks_the_branch,
+            push_is_rejected_when_the_remote_moved,
+            default_branch_comes_from_the_remote_head,
         );
     };
 }

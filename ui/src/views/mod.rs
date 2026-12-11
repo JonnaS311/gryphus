@@ -1,6 +1,8 @@
 mod diff;
 mod editor;
 mod main_view;
+mod publish;
+mod shell;
 mod terminal;
 mod welcome;
 

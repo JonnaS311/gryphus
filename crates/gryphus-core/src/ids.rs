@@ -50,6 +50,12 @@ seq_id!(
     AgentId,
     "agent"
 );
+seq_id!(
+    /// Identifica una terminal (consola del sistema) abierta en una sesión. No se
+    /// persiste: las asigna `gryphus-app` mientras el proyecto está abierto.
+    TerminalId,
+    "term"
+);
 
 /// Id estable de un proyecto, derivado de la ruta canónica de su repositorio.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

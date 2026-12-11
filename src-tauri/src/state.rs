@@ -11,7 +11,8 @@ use gryphus_core::ports::Subscription;
 use gryphus_core::EventSink;
 use gryphus_fs::LocalFs;
 use gryphus_git::CliGit;
-use gryphus_platform::{Host, Platform};
+use gryphus_github::GhCli;
+use gryphus_platform::{Host, Platform, Shell, SystemProbe};
 use gryphus_store::JsonStore;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -27,6 +28,13 @@ fn scrollback_limit() -> Option<usize> {
         .parse()
         .ok()
         .filter(|&n| n > 0)
+}
+
+/// `GRYPHUS_GH` cambia el programa de la CLI de GitHub (las e2e usan uno falso).
+fn gh_program() -> std::ffi::OsString {
+    std::env::var_os("GRYPHUS_GH")
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| "gh".into())
 }
 
 /// Adaptadores de git y disco ajustados al SO. El resto del backend no sabe en
@@ -71,11 +79,14 @@ pub struct AppState {
     pub registry: Mutex<Registry>,
     /// Salida de agente conectada a la terminal de cada ventana (una por ventana).
     pub attachments: Mutex<HashMap<String, Subscription>>,
+    /// Lo mismo para la vista Terminal (consolas del sistema).
+    pub terminal_attachments: Mutex<HashMap<String, Subscription>>,
     /// Ventanas cuyo cierre debe confirmar la UI (ver `cmd::SET_CLOSE_GUARD`).
     pub close_guards: Mutex<HashSet<String>>,
     pub git: Arc<CliGit>,
     pub fs: Arc<LocalFs>,
     pub store: Arc<JsonStore>,
+    pub hosting: Arc<GhCli>,
     /// Estrategia de rendimiento del SO (ver `gryphus-platform`).
     platform: Arc<dyn Platform>,
     /// Portapapeles del sistema, creado al primer uso. Se conserva vivo porque en X11
@@ -136,10 +147,12 @@ impl AppState {
             last_project: LastProject::new(data_dir),
             registry: Mutex::new(Registry::default()),
             attachments: Mutex::new(HashMap::new()),
+            terminal_attachments: Mutex::new(HashMap::new()),
             close_guards: Mutex::new(HashSet::new()),
             git: Arc::new(git),
             fs: Arc::new(fs),
             store: Arc::new(JsonStore::new(data_dir, config_file)),
+            hosting: Arc::new(GhCli::new(gh_program())),
             platform,
             clipboard: Mutex::new(None),
         }
@@ -171,7 +184,17 @@ impl AppState {
             fs: self.fs.clone(),
             store: self.store.clone(),
             events,
+            // Ids propios por sesión, como los agentes.
+            terminals: Arc::new(
+                PtyRuntime::new().with_thread_tuning(self.platform.thread_tuning()),
+            ),
+            hosting: self.hosting.clone(),
         }
+    }
+
+    /// Terminales instaladas, detectadas en cada llamada (pudo instalarse una nueva).
+    pub fn shells(&self) -> Vec<Shell> {
+        self.platform.shells(&SystemProbe)
     }
 
     pub fn registry(&self) -> MutexGuard<'_, Registry> {
@@ -184,6 +207,14 @@ impl AppState {
 
     pub fn detach(&self, label: &str) {
         lock(&self.attachments).remove(label);
+    }
+
+    pub fn attach_terminal(&self, label: &str, sub: Subscription) {
+        lock(&self.terminal_attachments).insert(label.to_owned(), sub);
+    }
+
+    pub fn detach_terminal(&self, label: &str) {
+        lock(&self.terminal_attachments).remove(label);
     }
 
     pub fn set_close_guard(&self, label: &str, guard: bool) {
@@ -217,6 +248,7 @@ impl AppState {
     pub fn close_window(&self, label: &str) {
         self.set_close_guard(label, false);
         self.detach(label);
+        self.detach_terminal(label);
         let session = self.registry().remove(label);
         if let Some(session) = session {
             let _ = session.close();
@@ -227,7 +259,9 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gryphus_testkit::{FakeAgentRuntime, FakeFs, FakeGit, FakeStore, RecordingEventSink};
+    use gryphus_testkit::{
+        FakeAgentRuntime, FakeFs, FakeGit, FakeHosting, FakeStore, RecordingEventSink,
+    };
 
     fn session(root: &str) -> ProjectSession {
         let git = FakeGit::new(root);
@@ -239,6 +273,8 @@ mod tests {
             fs: Arc::new(FakeFs::new(root)),
             store: Arc::new(FakeStore::default()),
             events: Arc::new(RecordingEventSink::default()),
+            terminals: Arc::new(FakeAgentRuntime::new()),
+            hosting: Arc::new(FakeHosting::new()),
         };
         ProjectSession::open(Path::new(root), ports).unwrap()
     }
