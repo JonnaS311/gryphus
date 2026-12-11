@@ -3,7 +3,7 @@
 Cambios notables de cada versión de Gryphus. Los instaladores están en
 [Releases](https://github.com/JonnaS311/gryphus/releases).
 
-## [Sin publicar]
+## [0.5.1] - 2026-12-10
 
 ### Correcciones
 
