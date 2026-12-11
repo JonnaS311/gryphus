@@ -49,8 +49,8 @@ impl GhCli {
                 format!("no existe el directorio {}", cwd.display()),
             ));
         }
-        let out = Command::new(&self.program)
-            .args(args)
+        let mut cmd = Command::new(&self.program);
+        cmd.args(args)
             .current_dir(cwd)
             // Nunca pregunta ni pagina: no hay terminal a la que hablarle.
             .env("GH_PROMPT_DISABLED", "1")
@@ -58,16 +58,23 @@ impl GhCli {
             .env("GH_PAGER", "cat")
             .env("NO_COLOR", "1")
             .env("CLICOLOR", "0")
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| match e.kind() {
-                std::io::ErrorKind::NotFound => PortError::new(
-                    PortErrorKind::Unavailable,
-                    "no se encontró la CLI de GitHub (gh): instálala desde https://cli.github.com \
+            .stdin(Stdio::null());
+        // `gh` es un programa de consola y Gryphus no tiene consola: sin esta
+        // bandera Windows abre una ventana por cada llamada (se ve parpadear).
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let out = cmd.output().map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => PortError::new(
+                PortErrorKind::Unavailable,
+                "no se encontró la CLI de GitHub (gh): instálala desde https://cli.github.com \
                      e inicia sesión con `gh auth login`",
-                ),
-                _ => PortError::new(PortErrorKind::Io, e.to_string()),
-            })?;
+            ),
+            _ => PortError::new(PortErrorKind::Io, e.to_string()),
+        })?;
         let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
         if out.status.success() {
             return Ok(stdout);
