@@ -3,6 +3,13 @@
 Cambios notables de cada versión de Gryphus. Los instaladores están en
 [Releases](https://github.com/JonnaS311/gryphus/releases).
 
+## [Sin publicar]
+
+### Correcciones
+
+- Windows: abrir la vista Diff ya no hace parpadear ventanas de consola. Cada
+  consulta a la CLI de GitHub (`gh`) abría una consola que se cerraba enseguida.
+
 ## [0.5.0] - 2026-12-10
 
 ### Novedades
