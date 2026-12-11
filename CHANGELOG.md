@@ -3,7 +3,7 @@
 Cambios notables de cada versión de Gryphus. Los instaladores están en
 [Releases](https://github.com/JonnaS311/gryphus/releases).
 
-## [Sin publicar]
+## [0.5.0] - 2026-12-10
 
 ### Novedades
 
@@ -35,12 +35,22 @@ Cambios notables de cada versión de Gryphus. Los instaladores están en
   del mismo tamaño que los demás íconos) y Linux, y aparece en la barra superior y en
   la pantalla de bienvenida. Los íconos se regeneran desde los SVG de `docs/brand/`
   con `swift docs/brand/render-icons.swift`.
+- **Antigravity CLI como agente** (comando `agy`), junto a Claude Code, Codex y
+  OpenCode. Sus conversaciones también se retoman al reabrir el agente.
+- **El ícono del proveedor indica el estado del agente** en lugar del punto: verde
+  activo, gris detenido, amarillo al arrancar y rojo si falló. El proveedor y el
+  estado pasan al tooltip; la cabecera de la terminal usa el mismo ícono.
 
 ### Correcciones
 
 - Crear varias features a la vez podía fallar con "worktree no encontrado": una
   sincronización con `git worktree list` anterior daba por desaparecido el worktree
   recién creado.
+- OpenCode: los modelos gratis de Zen fallaban con "Free usage limit reached" por
+  ids de sesión mal formados; ahora llevan el contador que genera OpenCode.
+- Explorador: abrir o cerrar una carpeta ya no reconstruye el árbol ni devuelve el
+  scroll arriba; los cambios en disco solo tocan las filas afectadas.
+- En Linux y macOS, volver a la terminal de un agente redibuja su pantalla.
 
 ## [0.4.1] - 2026-12-06
 
