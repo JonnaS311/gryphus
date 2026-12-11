@@ -489,12 +489,15 @@ pub fn PrDialog() -> impl IntoView {
             ctx.dialog.set(false);
         }
     };
-    let _esc = window_event_listener(leptos::ev::keydown, move |ev| {
+    let esc = window_event_listener(leptos::ev::keydown, move |ev| {
         if ev.key() == "Escape" {
             ev.prevent_default();
             close();
         }
     });
+    // `window_event_listener` no se quita solo: cada apertura dejaba otro listener
+    // (y, ya cerrado el diálogo, Esc leía sus señales desechadas).
+    on_cleanup(move || esc.remove());
     let create = move || {
         let Some(worktree) = store.active_worktree.get_untracked() else {
             return;

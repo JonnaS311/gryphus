@@ -530,6 +530,7 @@ impl GitPort for FakeGit {
                         new_lines: new.lines().count() as u32,
                         lines: line_diff(old, new),
                     }],
+                    omitted: None,
                 })
             })
             .collect();

@@ -105,6 +105,89 @@ async fn commit_selected_files_from_the_diff() {
     app.quit().await;
 }
 
+/// Elementos que cumplen `css` en el DOM.
+async fn count(app: &App, css: &str) -> u64 {
+    app.script(
+        "return document.querySelectorAll(arguments[0]).length;",
+        vec![serde_json::json!(css)],
+    )
+    .await
+    .as_u64()
+    .unwrap_or_default()
+}
+
+fn diff_file(path: &str) -> String {
+    format!(r#".diff-file[data-path="{path}"]"#)
+}
+
+/// Contra una base muy atrasada, "Desde main" podía ser de millones de líneas: la
+/// vista web se quedaba sin memoria intentando pintarlo entero y se congelaba.
+/// Ahora se pinta un número acotado de líneas; lo demás sale plegado (con un
+/// botón para verlo) u omitido si ni siquiera se envía.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_huge_branch_diff_is_not_painted_whole() {
+    e2e!();
+    let _serial = SERIAL.lock().await;
+    let fx = Fixture::new().with_repo_git_config();
+    let app = App::start(&fx).await;
+    app.open_project(&fx.root()).await;
+    let wt = new_feature(&app, &fx, "enorme").await;
+
+    let lines = |n: usize| (0..n).map(|i| format!("linea {i}\n")).collect::<String>();
+    // 8 × 1.500 líneas: las seis primeras caben en el presupuesto (10.000), el
+    // resto sale plegado.
+    for i in 0..8 {
+        fx.repo
+            .write_file(&wt, &format!("m/{i}.txt"), &lines(1_500));
+    }
+    fx.repo.write_file(&wt, "big.txt", &lines(3_000)); // > 2.000: plegado
+    fx.repo.write_file(&wt, "huge.txt", &lines(10_001)); // el backend no lo envía
+    fx.repo.write_file(&wt, "small.txt", &lines(5));
+    fx.repo.commit_all(&wt, "mucho trabajo");
+
+    app.click("#tab-diff").await;
+    app.click("#diff-from-main").await;
+    app.wait_css("#diff-from-main.on").await;
+    app.wait_css(&format!("{} .diff-omitted", diff_file("huge.txt")))
+        .await;
+    app.wait_text("#diff-too-big", "1 archivo").await;
+    app.wait_css(&format!("{} .diff-folded", diff_file("big.txt")))
+        .await;
+    app.wait_css(&format!("{} .diff-folded", diff_file("m/6.txt")))
+        .await;
+    app.wait_css(&format!("{} .diff-folded", diff_file("m/7.txt")))
+        .await;
+    // Todos los archivos siguen en el árbol, con sus cifras.
+    assert_eq!(count(&app, ".diff-files-item").await, 11);
+    app.wait_text(&format!("{} .added", diff_item("huge.txt")), "+10001")
+        .await;
+    assert_eq!(
+        count(&app, &format!("{} .line", diff_file("small.txt"))).await,
+        5,
+        "lo pequeño cabe tras lo plegado"
+    );
+    let painted = count(&app, ".diff .line").await;
+    assert_eq!(painted, 6 * 1_500 + 5, "solo se pinta lo que cabe");
+    app.screenshot("32-diff-enorme").await;
+
+    // "Mostrar" pinta ese archivo sin plegar ni desplegar los demás.
+    app.click(&format!("{} .diff-show", diff_file("big.txt")))
+        .await;
+    app.wait_gone(&format!("{} .diff-folded", diff_file("big.txt")))
+        .await;
+    assert_eq!(
+        count(&app, &format!("{} .line", diff_file("big.txt"))).await,
+        3_000
+    );
+    assert!(
+        app.exists(&format!("{} .diff-folded", diff_file("m/6.txt")))
+            .await
+    );
+    assert_eq!(count(&app, ".diff .line").await, painted + 3_000);
+
+    app.quit().await;
+}
+
 /// `gh` falso: registra sus argumentos y responde como el real. `pr list`
 /// devuelve la PR creada (si la hay) con el estado de `state`.
 #[cfg(unix)]

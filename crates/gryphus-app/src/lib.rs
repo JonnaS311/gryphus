@@ -20,5 +20,5 @@ pub use create::{create_project, project_dir_name, PROJECT_NAME_MAX};
 pub use error::{AppError, AppResult};
 pub use session::{
     BranchStatus, GitOverview, Ports, ProjectSession, PullRequestDraft, TerminalInfo,
-    TerminalLaunch, WorktreeChoice, AGENT_STOP_TIMEOUT, BRANCH_COMMITS_SHOWN,
+    TerminalLaunch, WorktreeChoice, AGENT_STOP_TIMEOUT, BRANCH_COMMITS_SHOWN, DIFF_LIMITS,
 };

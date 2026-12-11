@@ -273,7 +273,12 @@ pub fn dir_changed(statuses: &[FileStatusDto], dir: &str) -> bool {
     statuses.iter().any(|s| s.path.starts_with(&prefix))
 }
 
+/// Líneas añadidas y eliminadas de un archivo del diff (también si el backend
+/// no envió sus líneas por tamaño).
 pub fn diff_counts(file: &FileDiffDto) -> (usize, usize) {
+    if let Some(c) = file.omitted {
+        return (c.added as usize, c.removed as usize);
+    }
     file.hunks
         .iter()
         .flat_map(|h| &h.lines)
@@ -559,8 +564,21 @@ mod tests {
                     line(LineKindDto::Removed),
                 ],
             }],
+            omitted: None,
         };
         assert_eq!(diff_counts(&file), (2, 1));
+
+        // Sin líneas por tamaño: las cifras vienen del backend.
+        let omitted = FileDiffDto {
+            path: "enorme".into(),
+            binary: false,
+            hunks: Vec::new(),
+            omitted: Some(gryphus_ipc::LineCountsDto {
+                added: 70_000,
+                removed: 12,
+            }),
+        };
+        assert_eq!(diff_counts(&omitted), (70_000, 12));
     }
 
     #[test]
