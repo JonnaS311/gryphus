@@ -3,6 +3,22 @@
 Cambios notables de cada versión de Gryphus. Los instaladores están en
 [Releases](https://github.com/JonnaS311/gryphus/releases).
 
+## [0.5.2] - 2026-12-12
+
+### Correcciones
+
+- **Un diff enorme ya no congela la vista.** Contra una base muy atrasada (miles
+  de archivos, más de un millón de líneas) la app se colgaba y llegaba a usar
+  varios GB de memoria. Ahora el diff se acota (50.000 líneas en total, 10.000 por
+  archivo; lo que pasa de ahí aparece con su ruta y cifras, sin líneas) y solo se
+  pintan las primeras líneas en el orden en que se ven: el resto sale plegado con
+  *Mostrar*, y una búsqueda que acierta en un archivo plegado lo despliega.
+- **"Desde \<base\>" compara con la rama del remoto** (p. ej. `origin/develop`), no
+  con la local: sin `git pull`, una rama recién creada mostraba todo lo publicado
+  desde entonces. La lista de commits sigue la misma base, la que tendrá la pull
+  request.
+- Mientras un agente edita, el diff solo repinta los archivos que cambiaron.
+
 ## [0.5.1] - 2026-12-10
 
 ### Correcciones
