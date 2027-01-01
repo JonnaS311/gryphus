@@ -92,7 +92,7 @@ jobs:
         with:
           tool: trunk,tauri-cli
 
-      - uses: tauri-apps/tauri-action@action-v1.0.0
+      - uses: tauri-apps/tauri-action@action-v1.0.1
         env:
           GITHUB_TOKEN: ${{ github.token }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
